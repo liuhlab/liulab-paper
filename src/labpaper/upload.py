@@ -14,18 +14,20 @@ from typing import Annotated, Any
 import typer
 import zstandard
 
+from labpaper._gcs import GcsBackend, GoogleCloudStorageBackend
 from labpaper.errors import LabPaperError, UploadRejectedError
+from labpaper.inbox import DeltaOp, upload_inbox_batch, write_local_batch
+from labpaper.keys import paper_dir, safe_name, stored_name
 from labpaper.keys import paper_key as normalize_paper_key
-from labpaper.keys import safe_name
 from labpaper.lock import store_lock
 from labpaper.paths import (
     ZSTD_LEVEL,
+    ZSTD_SUFFIX,
     compressed,
     resolve_root,
     utc_stamp,
-    write_atomic,
 )
-from labpaper.schemas import FILE_KINDS
+from labpaper.schemas import FILE_KINDS, FILES, whole_row
 from labpaper.tables import PaperTables
 from labpaper.verify import verify_asset
 
@@ -59,62 +61,21 @@ class UploadResult:
     batch_dir: Path | None
 
 
-def _json_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for k, val in row.items():
-        if isinstance(val, dt.date):
-            out[k] = val.isoformat()
-        else:
-            out[k] = val
-    return out
-
-
 def _new_batch_id() -> str:
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     return f"lims-{stamp}-{os.urandom(4).hex()}"
 
 
-def _write_lims_batch(
-    inbox_root: Path,
-    batch_id: str,
-    rel_path: str,
-    raw_bytes: bytes,
-    use_zstd: bool,
-    delta_entries: Sequence[Mapping[str, Any]],
-    created_at: str,
-) -> Path:
-    base = inbox_root if inbox_root.name == "inbox" else inbox_root / "inbox"
-    batch_dir = base / LIMS_SITE / batch_id
-    payload_target = batch_dir / "payload" / rel_path
-    if use_zstd:
-        payload_bytes = zstandard.ZstdCompressor(level=ZSTD_LEVEL).compress(raw_bytes)
-    else:
-        payload_bytes = raw_bytes
-    write_atomic(payload_target, payload_bytes)
-
-    delta_text = "".join(json.dumps(entry, sort_keys=True) + "\n" for entry in delta_entries)
-    delta_bytes = delta_text.encode("utf-8")
-    write_atomic(batch_dir / "delta.jsonl", delta_bytes)
-
-    ready_payload = {
-        "batch_id": batch_id,
-        "site": LIMS_SITE,
-        "role": LIMS_SITE,
-        "created_at": created_at,
-        "delta_sha256": hashlib.sha256(delta_bytes).hexdigest(),
-        "op_count": len(delta_entries),
-        "payloads": [rel_path],
-    }
-    # Write _READY.json last so the compactor only observes complete batches.
-    write_atomic(
-        batch_dir / "_READY.json",
-        json.dumps(ready_payload, indent=2, sort_keys=True) + "\n",
-    )
-    return batch_dir
+def _canonical_rel_path(key: str, kind: str, file_name: str) -> str:
+    capped = stored_name(file_name)
+    stored_fname = f"{capped}{ZSTD_SUFFIX}" if compressed(file_name) else capped
+    sub = "fig" if kind == "figure" else ("suppl" if kind == "supplement" else "")
+    base_dir = paper_dir(key) / sub if sub else paper_dir(key)
+    return (base_dir / stored_fname).as_posix()
 
 
 def ingest_upload(
-    tables: PaperTables,
+    tables: PaperTables | None,
     paper_key: str,
     file_path: Path,
     kind: str,
@@ -125,6 +86,7 @@ def ingest_upload(
     force_degraded: bool = False,
     today: dt.date | None = None,
     inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
     batch_id: str | None = None,
     now: str | None = None,
 ) -> UploadResult:
@@ -135,10 +97,13 @@ def ingest_upload(
     raise :class:`labpaper.errors.UploadRejectedError` unconditionally. Degraded figures raise
     ``UploadRejectedError(..., reason="degraded_figure")`` unless ``force_degraded=True``.
 
+    When ``tables`` is ``None`` (metadata-only LIMS VM mode), skips local store writes and
+    emits validated inbox batches directly via ``gcs_backend`` and/or ``inbox_root``.
+
     Parameters
     ----------
-    tables : PaperTables
-        Loaded mutable store tables updated in place.
+    tables : PaperTables or None
+        Loaded mutable store tables updated in place, or ``None`` for metadata-only inbox mode.
     paper_key : str
         Canonical or raw paper identifier.
     file_path : pathlib.Path
@@ -157,8 +122,10 @@ def ingest_upload(
         UTC date stamped on ``files.fetched``; defaults to today in UTC.
     inbox_root : pathlib.Path, optional
         When set, emit a complete ``inbox/lims/<batch_id>/`` batch directory.
+    gcs_backend : GcsBackend, optional
+        When set, upload the verified inbox batch directly to GCS with ``ifGenerationMatch=0``.
     batch_id : str, optional
-        Explicit inbox batch ID; auto-generated when ``inbox_root`` is set and omitted.
+        Explicit inbox batch ID; auto-generated when an inbox target is set and omitted.
     now : str, optional
         Explicit ISO-8601 UTC timestamp string; defaults to :func:`labpaper.paths.utc_stamp`.
 
@@ -200,81 +167,114 @@ def ingest_upload(
             reason="degraded_figure",
         )
 
-    key = tables.resolve_key(paper_key) or normalize_paper_key(paper_key)
+    key = (
+        tables.resolve_key(paper_key) or normalize_paper_key(paper_key)
+        if tables is not None
+        else normalize_paper_key(paper_key)
+    )
     accepted_state = ver.state
     upload_date = today if today is not None else dt.datetime.now(dt.UTC).date()
     ts = now or utc_stamp()
-    resolved_batch_id = batch_id or (_new_batch_id() if inbox_root is not None else None)
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (_new_batch_id() if emit_batch else None)
     clean_note = source_note.strip() or "human upload"
 
-    new_file_row = tables.write_file(
-        key,
-        kind,
-        file_name,
-        raw_bytes,
-        tier="manual",
-        state=accepted_state,
-        source=HUMAN_UPLOAD_SOURCE,
-        fetched=upload_date,
-        width=ver.width,
-        height=ver.height,
-        effective_dpi=ver.effective_dpi,
-        mime=ver.mime,
-        note=clean_note,
-        uploader=actor,
-    )
+    if tables is not None:
+        new_file_row = tables.write_file(
+            key,
+            kind,
+            file_name,
+            raw_bytes,
+            tier="manual",
+            state=accepted_state,
+            source=HUMAN_UPLOAD_SOURCE,
+            fetched=upload_date,
+            width=ver.width,
+            height=ver.height,
+            effective_dpi=ver.effective_dpi,
+            mime=ver.mime,
+            note=clean_note,
+            uploader=actor,
+        )
+    else:
+        rel_path_calc = _canonical_rel_path(key, kind, file_name)
+        new_file_row = whole_row(
+            FILES,
+            {
+                "paper": key,
+                "kind": kind,
+                "name": file_name,
+                "path": rel_path_calc,
+                "size": len(raw_bytes),
+                "md5": hashlib.md5(raw_bytes, usedforsecurity=False).hexdigest(),
+                "tier": "manual",
+                "state": accepted_state,
+                "source": HUMAN_UPLOAD_SOURCE,
+                "fetched": upload_date,
+                "width": ver.width,
+                "height": ver.height,
+                "effective_dpi": ver.effective_dpi,
+                "mime": ver.mime,
+                "note": clean_note,
+                "uploader": actor,
+            },
+        )
     rel_path = str(new_file_row["path"])
     md5_hex = str(new_file_row["md5"])
     byte_size = int(new_file_row["size"])
 
-    delta_ops: list[dict[str, Any]] = [
-        {
-            "op": "upsert",
-            "table": "files",
-            "role": LIMS_SITE,
-            "ts": ts,
-            "actor": actor,
-            "row": _json_row(new_file_row),
-        }
+    delta_ops: list[DeltaOp] = [
+        DeltaOp(
+            op="upsert",
+            table="files",
+            role=LIMS_SITE,
+            ts=ts,
+            actor=actor,
+            row=dict(new_file_row),
+        )
     ]
 
     item_ids = list(dict.fromkeys(iid.strip() for iid in logical_item_ids if iid.strip()))
-    existing_items = {str(row["item_id"]): row for row in tables.items if row["paper"] == key}
-    prior_file_pairs = {
-        (str(lnk["file_kind"]), str(lnk["file_name"]))
-        for lnk in tables.item_files
-        if lnk["paper"] == key and str(lnk["item_id"]) in set(item_ids)
-    }
-
+    existing_items = (
+        {str(row["item_id"]): row for row in tables.items if row["paper"] == key}
+        if tables is not None
+        else {}
+    )
     superseded: list[str] = []
-    for row in list(tables.files):
-        if row["paper"] != key:
-            continue
-        pair = (str(row["kind"]), str(row["name"]))
-        if pair in prior_file_pairs and pair != (kind, file_name):
-            updated_old = {
-                **row,
-                "state": "superseded",
-                "superseded_by": file_name,
-            }
-            tables.put_file(updated_old)
-            superseded.append(str(row["name"]))
-            delta_ops.append(
-                {
-                    "op": "upsert",
-                    "table": "files",
-                    "role": LIMS_SITE,
-                    "ts": ts,
-                    "actor": actor,
-                    "row": _json_row(updated_old),
+    if tables is not None:
+        prior_file_pairs = {
+            (str(lnk["file_kind"]), str(lnk["file_name"]))
+            for lnk in tables.item_files
+            if lnk["paper"] == key and str(lnk["item_id"]) in set(item_ids)
+        }
+        for row in list(tables.files):
+            if row["paper"] != key:
+                continue
+            pair = (str(row["kind"]), str(row["name"]))
+            if pair in prior_file_pairs and pair != (kind, file_name):
+                updated_old = {
+                    **row,
+                    "state": "superseded",
+                    "superseded_by": file_name,
                 }
-            )
+                tables.put_file(updated_old)
+                superseded.append(str(row["name"]))
+                delta_ops.append(
+                    DeltaOp(
+                        op="upsert",
+                        table="files",
+                        role=LIMS_SITE,
+                        ts=ts,
+                        actor=actor,
+                        row=dict(updated_old),
+                    )
+                )
 
     default_item_type = _DEFAULT_ITEM_TYPE_BY_KIND.get(kind, "supp_file")
     for item_id in item_ids:
         existing = existing_items.get(item_id)
         if existing is not None:
-            item_row = {
+            item_row: dict[str, Any] = {
                 **existing,
                 "state": accepted_state,
                 "href": existing.get("href") or file_name,
@@ -292,45 +292,47 @@ def ingest_upload(
                 "discovered_from": HUMAN_UPLOAD_SOURCE,
                 "note": clean_note,
             }
-        tables.put_item(item_row)
+        if tables is not None:
+            tables.put_item(item_row)
         delta_ops.append(
-            {
-                "op": "upsert",
-                "table": "paper_items",
-                "role": LIMS_SITE,
-                "ts": ts,
-                "actor": actor,
-                "row": _json_row(item_row),
-            }
+            DeltaOp(
+                op="upsert",
+                table="paper_items",
+                role=LIMS_SITE,
+                ts=ts,
+                actor=actor,
+                row=item_row,
+            )
         )
 
-        link_row = {
+        link_row: dict[str, Any] = {
             "paper": key,
             "item_id": item_id,
             "file_kind": kind,
             "file_name": file_name,
             "role": HUMAN_UPLOAD_SOURCE,
         }
-        tables.put_item_file(link_row)
+        if tables is not None:
+            tables.put_item_file(link_row)
         delta_ops.append(
-            {
-                "op": "upsert",
-                "table": "paper_item_files",
-                "role": LIMS_SITE,
-                "ts": ts,
-                "actor": actor,
-                "row": _json_row(link_row),
-            }
+            DeltaOp(
+                op="upsert",
+                table="paper_item_files",
+                role=LIMS_SITE,
+                ts=ts,
+                actor=actor,
+                row=link_row,
+            )
         )
 
-    audit_row = {
+    audit_row: dict[str, Any] = {
         "timestamp": ts,
         "actor": actor,
         "role": LIMS_SITE,
         "site": LIMS_SITE,
         "batch_id": resolved_batch_id,
         "target_table": "files",
-        "target_key": f"{key}/{kind}/{file_name}",
+        "target_key": f"{key}:{kind}:{file_name}",
         "action": "ingest_upload",
         "detail_json": json.dumps(
             {
@@ -343,30 +345,49 @@ def ingest_upload(
             sort_keys=True,
         ),
     }
-    tables.append_audit(audit_row)
+    if tables is not None:
+        tables.append_audit(audit_row)
     delta_ops.append(
-        {
-            "op": "append",
-            "table": "curation_audit",
-            "role": LIMS_SITE,
-            "ts": ts,
-            "actor": actor,
-            "row": _json_row(audit_row),
-        }
+        DeltaOp(
+            op="append",
+            table="curation_audit",
+            role=LIMS_SITE,
+            ts=ts,
+            actor=actor,
+            row=audit_row,
+        )
     )
 
     batch_dir: Path | None = None
-    if inbox_root is not None:
+    if emit_batch:
         assert resolved_batch_id is not None
-        batch_dir = _write_lims_batch(
-            inbox_root,
-            resolved_batch_id,
-            rel_path,
-            raw_bytes,
-            compressed(file_name),
-            delta_ops,
-            ts,
+        payload_bytes = (
+            zstandard.ZstdCompressor(level=ZSTD_LEVEL).compress(raw_bytes)
+            if compressed(file_name)
+            else raw_bytes
         )
+        payloads = {rel_path: payload_bytes}
+        if inbox_root is not None:
+            base = inbox_root if inbox_root.name == "inbox" else inbox_root / "inbox"
+            batch_dir = write_local_batch(
+                base / LIMS_SITE / resolved_batch_id,
+                LIMS_SITE,
+                resolved_batch_id,
+                delta_ops,
+                payloads=payloads,
+                role=LIMS_SITE,
+                created_at=ts,
+            )
+        if gcs_backend is not None:
+            upload_inbox_batch(
+                gcs_backend,
+                LIMS_SITE,
+                resolved_batch_id,
+                delta_ops,
+                payloads=payloads,
+                role=LIMS_SITE,
+                created_at=ts,
+            )
 
     return UploadResult(
         paper_key=key,
@@ -406,6 +427,18 @@ def ingest_upload_cmd(
         Path | None,
         typer.Option("--root", help="Paper store root directory (defaults to LABPAPER_ROOT)."),
     ] = None,
+    bucket: Annotated[
+        str | None,
+        typer.Option("--bucket", help="GCS bucket for metadata-only inbox upload."),
+    ] = None,
+    prefix: Annotated[
+        str,
+        typer.Option("--prefix", help="Optional object prefix within the GCS bucket."),
+    ] = "",
+    credentials: Annotated[
+        Path | None,
+        typer.Option("--credentials", help="Service-account JSON key file for GCS."),
+    ] = None,
     force_degraded: Annotated[
         bool,
         typer.Option("--force-degraded", help="Allow accepting a degraded figure."),
@@ -423,12 +456,15 @@ def ingest_upload_cmd(
 ) -> None:
     """Verify and ingest a human-uploaded file into the paper store."""
     try:
-        store_root = resolve_root(root)
         today = dt.datetime.now(dt.UTC).date()
-        with store_lock(store_root, "ingest-upload"):
-            tables = PaperTables.load(store_root, today)
+        gcs_backend = (
+            GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+            if bucket is not None
+            else None
+        )
+        if gcs_backend is not None and root is None:
             result = ingest_upload(
-                tables,
+                None,
                 paper,
                 file,
                 kind,
@@ -438,9 +474,28 @@ def ingest_upload_cmd(
                 force_degraded=force_degraded,
                 today=today,
                 inbox_root=inbox_root,
+                gcs_backend=gcs_backend,
                 batch_id=batch_id,
             )
-            tables.save(today)
+        else:
+            store_root = resolve_root(root)
+            with store_lock(store_root, "ingest-upload"):
+                tables = PaperTables.load(store_root, today)
+                result = ingest_upload(
+                    tables,
+                    paper,
+                    file,
+                    kind,
+                    item,
+                    uploader,
+                    note,
+                    force_degraded=force_degraded,
+                    today=today,
+                    inbox_root=inbox_root,
+                    gcs_backend=gcs_backend,
+                    batch_id=batch_id,
+                )
+                tables.save(today)
     except UploadRejectedError as exc:
         typer.echo(f"rejected ({exc.reason}): {exc}", err=True)
         raise typer.Exit(code=2) from exc

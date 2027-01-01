@@ -26,6 +26,8 @@ from labpaper._http import (
 from labpaper.keys import article_base, paper_key, safe_name
 from labpaper.ladder import replaced_pdfs, settle
 from labpaper.tables import PaperTables
+from labpaper.text import PdfDependencyError
+from labpaper.verify import ZIP_CONTAINER_EXTS, tail_range_zip_inspect, verify_asset
 
 #: Base URL for the versioned PMC Open Access S3 bucket.
 BUCKET_URL = "https://pmc-oa-opendata.s3.amazonaws.com"
@@ -723,6 +725,11 @@ def sync_pmc_paper(
 
             if is_video or is_oversized:
                 reason_note = "video" if is_video else f"size>{cap_bytes}"
+                archive_members: list[str] | None = None
+                if is_oversized and paper_row.get("priority") and ext in ZIP_CONTAINER_EXTS:
+                    inspected = tail_range_zip_inspect(obj_url, transport, timeout=timeout)
+                    if inspected is not None:
+                        archive_members = [m.name for m in inspected]
                 tables.put_item(
                     {
                         "paper": key,
@@ -751,6 +758,7 @@ def sync_pmc_paper(
                         "state": "cataloged_deferred",
                         "source": "pmc",
                         "note": reason_note,
+                        "archive_members": archive_members,
                     }
                 )
                 tables.put_item_file(
@@ -793,20 +801,51 @@ def sync_pmc_paper(
                 deferred_items += 1
                 continue
 
+            try:
+                ver = verify_asset(payload, fname, asset.kind)
+            except PdfDependencyError:
+                ver = None
+
+            if ver is not None and ver.state == "lost":
+                tables.put_item(
+                    {
+                        "paper": key,
+                        "item_id": asset.item_id,
+                        "item_type": asset.item_type,
+                        "label": asset.label,
+                        "caption": asset.caption,
+                        "state": "lost",
+                        "href": asset.href,
+                        "discovered_from": "jats_xml",
+                        "note": ver.reason,
+                    }
+                )
+                continue
+
+            asset_state = ver.state if ver is not None else "held"
+            asset_mime = (ver.mime if ver is not None and ver.mime else None) or (
+                content_type or None
+            )
+            asset_note = ver.reason if (ver is not None and asset_state != "held") else None
+
             tables.write_file(
                 key,
                 asset.kind,
                 fname,
                 payload,
                 tier="pmc",
-                state="held",
+                state=asset_state,
                 source="pmc",
                 url=obj_url,
                 label=asset.label,
                 caption=asset.caption,
                 fetched=today,
                 etag=s3_obj.etag,
-                mime=content_type or None,
+                width=ver.width if ver is not None else None,
+                height=ver.height if ver is not None else None,
+                effective_dpi=ver.effective_dpi if ver is not None else None,
+                mime=asset_mime,
+                note=asset_note,
             )
             tables.put_item(
                 {
@@ -815,9 +854,10 @@ def sync_pmc_paper(
                     "item_type": asset.item_type,
                     "label": asset.label,
                     "caption": asset.caption,
-                    "state": "held",
+                    "state": asset_state,
                     "href": asset.href,
                     "discovered_from": "jats_xml",
+                    "note": asset_note,
                 }
             )
             tables.put_item_file(
@@ -829,7 +869,8 @@ def sync_pmc_paper(
                     "role": "primary",
                 }
             )
-            held_items += 1
+            if asset_state == "held":
+                held_items += 1
     elif pdf_obj is not None:
         pdf_url = f"{base}/{pdf_obj.key}"
         pdf_bytes, _ = _s3_get(

@@ -277,6 +277,11 @@ def test_compactor_merges_ready_batches_into_immutable_release_and_flips_head(
     assert noop.batches_merged == 0
     assert noop.release_id == "rel-0001"
 
+    # Compactor wrote current/status.json reflecting the published release.
+    written_status = read_status(backend)
+    assert written_status.outcome == "ok"
+    assert written_status.release_id == "rel-0001"
+
 
 def test_compactor_aborts_cleanly_on_head_cas_412_conflict(tmp_path: Path) -> None:
     race_injected = False
@@ -456,6 +461,187 @@ def test_compactor_role_precedence_human_and_lims_beat_bot_and_preserve_human_up
     notes = read_table(rel2_dir, CURATION_NOTES)
     assert len(notes) == 1
     assert notes[0]["value"] == "Human verified"
+
+
+def test_compactor_preserves_human_items_and_clears_priority_on_demotion(tmp_path: Path) -> None:
+    from labpaper.schemas import PAPER_ITEM_FILES, PAPER_ITEMS, PAPER_SOURCES
+
+    backend = FakeGcsBackend()
+    fig_path = "papers/39637nnn/39637862/fig/fig1.png"
+
+    # Release 1: paper promoted via lab_curated with a human-uploaded figure and item link.
+    upload_inbox_batch(
+        backend,
+        "lims",
+        "b-rel1",
+        [
+            DeltaOp(
+                op="upsert",
+                table="papers",
+                role="lims",
+                ts="2026-04-01T08:00:00Z",
+                actor="curator",
+                row={"paper": "39637862", "pmid": 39637862, "status": "fetched", "priority": True},
+            ),
+            DeltaOp(
+                op="upsert",
+                table="paper_sources",
+                role="lims",
+                ts="2026-04-01T08:00:00Z",
+                actor="curator",
+                row={
+                    "paper": "39637862",
+                    "source_type": "lab_curated",
+                    "source_id": "manual:curator",
+                    "active": True,
+                },
+            ),
+            DeltaOp(
+                op="upsert",
+                table="files",
+                role="lims",
+                ts="2026-04-01T08:00:00Z",
+                actor="curator",
+                row={
+                    "paper": "39637862",
+                    "kind": "figure",
+                    "name": "fig1.png",
+                    "path": fig_path,
+                    "size": 10,
+                    "md5": "c" * 32,
+                    "tier": "manual",
+                    "state": "held",
+                    "source": "human_upload",
+                    "uploader": "curator",
+                },
+            ),
+            DeltaOp(
+                op="upsert",
+                table="paper_items",
+                role="lims",
+                ts="2026-04-01T08:00:00Z",
+                actor="curator",
+                row={
+                    "paper": "39637862",
+                    "item_id": "fig1",
+                    "item_type": "main_fig",
+                    "label": "Figure 1",
+                    "state": "held",
+                    "discovered_from": "jats_xml",
+                    "note": "Human high-res upload",
+                },
+            ),
+            DeltaOp(
+                op="upsert",
+                table="paper_item_files",
+                role="lims",
+                ts="2026-04-01T08:00:00Z",
+                actor="curator",
+                row={
+                    "paper": "39637862",
+                    "item_id": "fig1",
+                    "file_kind": "figure",
+                    "file_name": "fig1.png",
+                    "role": "human_upload",
+                },
+            ),
+        ],
+        payloads={fig_path: b"HUMAN_FIG"},
+        role="lims",
+        created_at="2026-04-01T08:00:00Z",
+    )
+    compact(backend, tmp_path / "w1", release_id="rel-p1")
+    rel1_papers = read_table(tmp_path / "w1" / "releases" / "rel-p1", PAPERS)
+    assert rel1_papers[0]["priority"] is True
+
+    # Release 2: human demotes lab_curated (active=False); bot tries to clobber item & reactivate.
+    upload_inbox_batch(
+        backend,
+        "lims",
+        "b-rel2-demote",
+        [
+            DeltaOp(
+                op="upsert",
+                table="paper_sources",
+                role="human",
+                ts="2026-04-02T09:00:00Z",
+                actor="pi",
+                row={
+                    "paper": "39637862",
+                    "source_type": "lab_curated",
+                    "source_id": "manual:curator",
+                    "active": False,
+                    "note": "demoted",
+                },
+            ),
+        ],
+        role="human",
+        created_at="2026-04-02T09:00:00Z",
+    )
+    compact(backend, tmp_path / "w2", release_id="rel-p2")
+    rel2_dir = tmp_path / "w2" / "releases" / "rel-p2"
+    assert read_table(rel2_dir, PAPERS)[0]["priority"] is False
+
+    # Release 3: bot batch tries to overwrite human-backed paper_items, paper_item_files, and demoted source.
+    upload_inbox_batch(
+        backend,
+        "hpc",
+        "b-rel3-bot",
+        [
+            DeltaOp(
+                op="upsert",
+                table="paper_items",
+                role="bot",
+                ts="2026-04-03T09:00:00Z",
+                actor="pmc-sync",
+                row={
+                    "paper": "39637862",
+                    "item_id": "fig1",
+                    "item_type": "main_fig",
+                    "label": "Figure 1",
+                    "state": "degraded",
+                    "discovered_from": "jats_xml",
+                    "note": "bot downgrade",
+                },
+            ),
+            DeltaOp(
+                op="upsert",
+                table="paper_item_files",
+                role="bot",
+                ts="2026-04-03T09:00:00Z",
+                actor="pmc-sync",
+                row={
+                    "paper": "39637862",
+                    "item_id": "fig1",
+                    "file_kind": "figure",
+                    "file_name": "fig1.png",
+                    "role": "primary",
+                },
+            ),
+            DeltaOp(
+                op="upsert",
+                table="paper_sources",
+                role="bot",
+                ts="2026-04-03T09:00:00Z",
+                actor="bot",
+                row={
+                    "paper": "39637862",
+                    "source_type": "lab_curated",
+                    "source_id": "manual:curator",
+                    "active": True,
+                },
+            ),
+        ],
+        role="bot",
+        created_at="2026-04-03T09:00:00Z",
+    )
+    compact(backend, tmp_path / "w3", release_id="rel-p3")
+    rel3_dir = tmp_path / "w3" / "releases" / "rel-p3"
+    assert read_table(rel3_dir, PAPER_ITEMS)[0]["state"] == "held"
+    assert read_table(rel3_dir, PAPER_ITEMS)[0]["note"] == "Human high-res upload"
+    assert read_table(rel3_dir, PAPER_ITEM_FILES)[0]["role"] == "human_upload"
+    assert read_table(rel3_dir, PAPER_SOURCES)[0]["active"] is False
+    assert read_table(rel3_dir, PAPERS)[0]["priority"] is False
 
 
 def test_compactor_same_role_utc_lww_and_curation_audit_trail(tmp_path: Path) -> None:
@@ -1007,6 +1193,37 @@ def test_cli_status_apply_and_help_commands(tmp_path: Path) -> None:
     bad_res = runner.invoke(app, ["status", "--root", str(store_dir), "--check-health"])
     assert bad_res.exit_code == 1
     assert "compaction conflict" in bad_res.output
+
+    # `--feishu-webhook` invokes maybe_alert_feishu on unhealthy status.
+    alert_calls: list[tuple[StoreStatus, str | None]] = []
+    import labpaper.cli as cli_mod
+
+    orig_alert = cli_mod.maybe_alert_feishu
+    try:
+
+        def _fake_alert(
+            st: StoreStatus, webhook: str | None, _transport: Any, **_kwargs: Any
+        ) -> bool:
+            alert_calls.append((st, webhook))
+            return True
+
+        cli_mod.maybe_alert_feishu = _fake_alert  # type: ignore[assignment]
+        hook_res = runner.invoke(
+            app,
+            [
+                "status",
+                "--root",
+                str(store_dir),
+                "--check-health",
+                "--feishu-webhook",
+                "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook",
+            ],
+        )
+        assert hook_res.exit_code == 1
+        assert len(alert_calls) == 1
+        assert alert_calls[0][1] == "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook"
+    finally:
+        cli_mod.maybe_alert_feishu = orig_alert  # type: ignore[assignment]
 
     # `labpaper apply` applies a staged release offline.
     backend = FakeGcsBackend()

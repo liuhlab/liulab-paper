@@ -39,6 +39,8 @@ from labpaper.schemas import (
     CURATION_NOTES,
     FILES,
     MANIFEST,
+    PAPER_ITEM_FILES,
+    PAPER_ITEMS,
     PAPER_SOURCES,
     PAPERS,
     RELEASE_DATA_TABLES,
@@ -49,6 +51,7 @@ from labpaper.schemas import (
     write_table,
     write_table_with_digest,
 )
+from labpaper.status import StoreStatus, write_status
 
 #: Maximum share of recorded paper files a routine compaction may delete without approval.
 MAX_DELETE_SHARE = 0.05
@@ -61,7 +64,7 @@ _HUMAN_OWNED_TABLES: frozenset[str] = frozenset(
     {CURATED_AUTHORS.name, CURATED_AUTHOR_LINKS.name, CURATION_NOTES.name}
 )
 
-_HUMAN_SOURCE_TYPES: frozenset[str] = frozenset({"lab_curated", "promoted_geo"})
+_HUMAN_SOURCE_TYPES: frozenset[str] = frozenset({"lab_curated", "promoted_geo", "tier2_author"})
 
 
 def delete_limit(recorded: int, accepted: int = 0) -> int:
@@ -158,7 +161,13 @@ def _format_target_key(pk: tuple[Any, ...]) -> str:
     return ":".join(str(part) for part in pk)
 
 
-def _existing_row_rank(table_name: str, row: Mapping[str, Any]) -> int:
+def _existing_row_rank(
+    table_name: str,
+    row: Mapping[str, Any],
+    *,
+    human_file_keys: frozenset[tuple[str, str, str]] = frozenset(),
+    human_backed_items: frozenset[tuple[str, str]] = frozenset(),
+) -> int:
     if table_name in _HUMAN_OWNED_TABLES:
         return 2
     if table_name == FILES.name and (
@@ -167,8 +176,26 @@ def _existing_row_rank(table_name: str, row: Mapping[str, Any]) -> int:
         or bool(row.get("uploader"))
     ):
         return 2
-    if table_name == PAPER_SOURCES.name and row.get("source_type") in _HUMAN_SOURCE_TYPES:
+    if table_name == PAPER_SOURCES.name and (
+        row.get("source_type") in _HUMAN_SOURCE_TYPES or row.get("active") is False
+    ):
         return 2
+    if table_name == PAPER_ITEM_FILES.name:
+        file_key = (str(row["paper"]), str(row["file_kind"]), str(row["file_name"]))
+        if row.get("role") == "human_upload" or file_key in human_file_keys:
+            return 2
+    if table_name == PAPER_ITEMS.name:
+        item_key = (str(row["paper"]), str(row["item_id"]))
+        note_str = str(row.get("note") or "")
+        if (
+            row.get("discovered_from") == "human_upload"
+            or item_key in human_backed_items
+            or (
+                row.get("state") == "superseded"
+                and note_str.startswith(("demoted", "author retired"))
+            )
+        ):
+            return 2
     return 1
 
 
@@ -205,8 +232,7 @@ def _sync_priority_flags(
         if row.get("source_type") != "geo_link" and row.get("active") is not False
     }
     for row in papers_map.values():
-        if str(row["paper"]) in priority_papers:
-            row["priority"] = True
+        row["priority"] = str(row["paper"]) in priority_papers
 
 
 def _load_previous_tables(
@@ -303,6 +329,7 @@ def compact(
     rclone: RcloneRunner | None = None,
     remote_prefix: str = "",
     inbox_prefix: str = INBOX_PREFIX,
+    update_status: bool = True,
 ) -> CompactionResult:
     """Fold all ready inbox batches into one immutable GCS release and CAS-flip ``current/head.json``.
 
@@ -329,6 +356,8 @@ def compact(
         Remote bucket prefix (e.g. ``"gcs:my-bucket"``) paired with ``rclone``.
     inbox_prefix : str
         GCS inbox prefix to scan (default ``"inbox/"``).
+    update_status : bool
+        When True (default), update ``current/status.json`` after compaction succeeds.
 
     Returns
     -------
@@ -339,6 +368,19 @@ def compact(
     previous_release_id: str | None = str(head["release_id"]) if head is not None else None
     ready_batches = list_ready_batches(backend, prefix=inbox_prefix)
     if not ready_batches and previous_release_id is not None:
+        if update_status:
+            raw_counts = head.get("counts") if isinstance(head, dict) else None
+            counts = raw_counts if isinstance(raw_counts, dict) else {}
+            write_status(
+                backend,
+                StoreStatus(
+                    last_run_at=utc_stamp(),
+                    outcome="ok",
+                    release_id=previous_release_id,
+                    counts=counts,
+                    batches_merged=0,
+                ),
+            )
         return CompactionResult(
             release_id=previous_release_id,
             previous_release_id=previous_release_id,
@@ -365,12 +407,29 @@ def compact(
                 int(row["size"]) if row.get("size") is not None else None,
             )
 
+    human_file_keys = frozenset(
+        (str(row["paper"]), str(row["kind"]), str(row["name"]))
+        for row in keyed[FILES.name].values()
+        if _existing_row_rank(FILES.name, row) >= 2
+    )
+    human_backed_items = frozenset(
+        (str(row["paper"]), str(row["item_id"]))
+        for row in keyed[PAPER_ITEM_FILES.name].values()
+        if row.get("role") == "human_upload"
+        or (str(row["paper"]), str(row["file_kind"]), str(row["file_name"])) in human_file_keys
+    )
+
     # Track per-row (role_rank, utc_ts) for deterministic conflict resolution across batches.
     row_state: dict[tuple[str, tuple[Any, ...]], tuple[int, dt.datetime]] = {}
     for table_name, table_map in keyed.items():
         for pk, row in table_map.items():
             row_state[(table_name, pk)] = (
-                _existing_row_rank(table_name, row),
+                _existing_row_rank(
+                    table_name,
+                    row,
+                    human_file_keys=human_file_keys,
+                    human_backed_items=human_backed_items,
+                ),
                 _existing_row_ts(row),
             )
 
@@ -653,6 +712,18 @@ def compact(
             content_type="application/json",
         )
         backend.delete(f"{prefix}{READY_FILENAME}")
+
+    if update_status:
+        write_status(
+            backend,
+            StoreStatus(
+                last_run_at=compacted_stamp,
+                outcome="ok",
+                release_id=new_release_id,
+                counts=head_payload["counts"],
+                batches_merged=len(loaded_batches),
+            ),
+        )
 
     return CompactionResult(
         release_id=new_release_id,

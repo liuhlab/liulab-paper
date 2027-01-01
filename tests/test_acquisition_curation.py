@@ -315,10 +315,16 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
     assert "MOESM_DB" not in by_id
 
     # S3 has both PMC9001.1 (old) and PMC9001.2 (latest); edf1_missing.jpg is absent.
+    import io
+
+    from PIL import Image
+
+    hi_buf = io.BytesIO()
+    Image.new("RGB", (1600, 900), color=(40, 80, 120)).save(hi_buf, format="JPEG")
     s3_objects: dict[str, bytes] = {
         "PMC9001.1/PMC9001.xml": b"<article><body/></article>",
         "PMC9001.2/PMC9001.xml": _JATS_NO_PROLOG,
-        "PMC9001.2/fig1.jpg": b"\xff\xd8\xff\xe0fake-jpeg-bytes",
+        "PMC9001.2/fig1.jpg": hi_buf.getvalue(),
         "PMC9001.2/table_s1.csv": b"gene,count\nTP53,42\n",
         "PMC9001.2/standalone_data.tsv": b"col1\tcol2\na\tb\n",
     }
@@ -539,6 +545,118 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
     fetched_urls = [c["url"] for c in transport.calls if "list-type=2" not in c["url"]]
     assert not any(u.endswith("movie1.mp4") for u in fetched_urls)
     assert not any(u.endswith("big_matrix.csv") for u in fetched_urls)
+
+
+def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priority_zip(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import io
+    import urllib.parse
+    import zipfile
+
+    from PIL import Image
+
+    from labpaper._http import RateLimiter
+    from labpaper.pmc import sync_pmc_paper
+
+    low_buf = io.BytesIO()
+    Image.new("RGB", (900, 600), color=(90, 90, 90)).save(low_buf, format="JPEG")
+    low_jpg = low_buf.getvalue()
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("tables/Table_S1.csv", b"gene,fc\nTP53,2.0\n" * 60)
+        zf.writestr("tables/Table_S2.tsv", b"id\tval\n1\t9\n" * 60)
+    big_zip = zip_buf.getvalue()
+
+    jats = b"""<article xmlns:xlink="http://www.w3.org/1999/xlink">
+      <body>
+        <fig id="Fig1">
+          <label>Figure 1</label>
+          <graphic xlink:href="fig1_low.jpg"/>
+        </fig>
+        <supplementary-material id="SuppZip">
+          <label>Supplementary Archive</label>
+          <media xlink:href="huge_bundle.zip"/>
+        </supplementary-material>
+      </body>
+    </article>"""
+
+    s3_objects = {
+        "PMC9004.1/PMC9004.xml": jats,
+        "PMC9004.1/fig1_low.jpg": low_jpg,
+        "PMC9004.1/huge_bundle.zip": big_zip,
+    }
+
+    def handler(
+        method: str, url: str, _body: bytes | None, headers: dict[str, str]
+    ) -> _FakeResponse:
+        parsed = urllib.parse.urlsplit(url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("list-type") == ["2"]:
+            return _FakeResponse(_s3_list_xml("PMC9004.", list(s3_objects.items())))
+        key = parsed.path.lstrip("/")
+        payload = s3_objects[key]
+        etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
+        if method == "HEAD":
+            return _FakeResponse(
+                b"",
+                status=200,
+                headers={
+                    "Content-Length": str(len(payload)),
+                    "Accept-Ranges": "bytes",
+                },
+            )
+        if range_hdr := (headers.get("Range") or headers.get("range")):
+            start_s, end_s = range_hdr.removeprefix("bytes=").split("-", 1)
+            start, end = int(start_s), int(end_s)
+            return _FakeResponse(
+                payload[start : end + 1],
+                status=206,
+                headers={"Content-Range": f"bytes {start}-{end}/{len(payload)}"},
+            )
+        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+
+    today = dt.date(2026, 6, 1)
+    root = init_store(tmp_path / "pmc_verify")
+    tables = PaperTables.load(root, today)
+    tables.add_paper(
+        {
+            "paper": "39000004",
+            "pmcid": "PMC9004",
+            "published": dt.date(2024, 1, 1),
+            "priority": True,
+        }
+    )
+
+    transport = _FakeTransport(handler)
+    res = sync_pmc_paper(
+        tables,
+        "39000004",
+        "PMC9004",
+        transport,
+        RateLimiter(1000.0, 1, sleep=lambda _: None),
+        today,
+        supplement_max_bytes=128,
+        sleep=lambda _: None,
+    )
+    assert res.deferred_items == 1
+
+    files_by_name = {r["name"]: r for r in tables.files if r["paper"] == "39000004"}
+    assert files_by_name["fig1_low.jpg"]["state"] == "degraded"
+    assert files_by_name["fig1_low.jpg"]["width"] == 900
+    assert files_by_name["fig1_low.jpg"]["height"] == 600
+    assert files_by_name["fig1_low.jpg"]["mime"] == "image/jpeg"
+
+    items_by_id = {r["item_id"]: r for r in tables.items if r["paper"] == "39000004"}
+    assert items_by_id["Fig1"]["state"] == "degraded"
+    assert items_by_id["SuppZip"]["state"] == "cataloged_deferred"
+    assert files_by_name["huge_bundle.zip"]["state"] == "cataloged_deferred"
+    assert files_by_name["huge_bundle.zip"]["archive_members"] == [
+        "tables/Table_S1.csv",
+        "tables/Table_S2.tsv",
+    ]
 
 
 def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(

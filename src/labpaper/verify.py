@@ -286,6 +286,11 @@ def verify_pdf_quality(pdf_bytes: bytes) -> PdfQualityReport:
         return PdfQualityReport("lost", 0, None, None, False, (), reason="corrupt_container")
 
     metrics: list[PdfPageQuality] = []
+    total_large_images = 0
+    total_drawings = 0
+    total_text_chars = 0
+    has_full_page_image = False
+    has_single_full_page_xobject = False
     try:
         n_pages = len(doc)
         if n_pages == 0:
@@ -295,9 +300,13 @@ def verify_pdf_quality(pdf_bytes: bytes) -> PdfQualityReport:
             page = doc[idx]
             imgs = page.get_images(full=True)
             drawings = len(page.get_drawings())
+            total_drawings += drawings
+            total_text_chars += len(str(page.get_text("text")).strip())
+            page_area = float(page.rect.width) * float(page.rect.height)
             max_eff: float | None = None
             min_eff: float | None = None
             img_count = 0
+            page_has_full_page = False
 
             for img_info in imgs:
                 xref = img_info[0]
@@ -312,9 +321,22 @@ def verify_pdf_quality(pdf_bytes: bytes) -> PdfQualityReport:
                         img_count += 1
                         max_eff = eff if max_eff is None else max(max_eff, eff)
                         min_eff = eff if min_eff is None else min(min_eff, eff)
+                        if (
+                            page_area > 0
+                            and (float(rc.width) * float(rc.height)) / page_area >= 0.5
+                        ):
+                            page_has_full_page = True
 
-            if img_count > 0 or drawings >= 150:
-                is_composite = drawings >= 50 and (img_count > 0 or drawings >= 150)
+            total_large_images += img_count
+            if page_has_full_page:
+                has_full_page_image = True
+            if img_count == 1 and page_has_full_page and drawings == 0:
+                has_single_full_page_xobject = True
+
+            if img_count > 0 or drawings > 0:
+                is_composite = (drawings >= 50 and img_count > 0) or (
+                    img_count == 0 and drawings > 0
+                )
                 metrics.append(
                     PdfPageQuality(
                         page=idx + 1,
@@ -334,7 +356,25 @@ def verify_pdf_quality(pdf_bytes: bytes) -> PdfQualityReport:
     doc_min = min(eff_min_vals) if eff_min_vals else None
     has_composite = any(m.is_composite for m in metrics)
 
-    if has_composite or (doc_max is not None and doc_max >= PDF_HELD_EFFECTIVE_DPI):
+    pure_vector = total_large_images == 0 and total_drawings > 0
+    scanned_only = (
+        total_large_images >= 1
+        and total_text_chars < 20
+        and total_drawings == 0
+        and (has_full_page_image or (doc_max is not None and doc_max >= PDF_DEGRADED_EFFECTIVE_DPI))
+    )
+    unlabelled_full_page = (
+        has_single_full_page_xobject
+        and total_drawings == 0
+        and (doc_max is None or doc_max < PDF_HELD_EFFECTIVE_DPI)
+    )
+
+    if pure_vector:
+        state, reason = "held", "vector_figure"
+        has_composite = True
+    elif scanned_only or unlabelled_full_page:
+        state, reason = "degraded", "scanned_pdf"
+    elif has_composite or (doc_max is not None and doc_max >= PDF_HELD_EFFECTIVE_DPI):
         state, reason = "held", None
     elif doc_max is not None and doc_max >= PDF_DEGRADED_EFFECTIVE_DPI:
         state, reason = "degraded", "degraded_figure"

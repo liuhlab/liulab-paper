@@ -1353,3 +1353,77 @@ curation:
     assert len(report.merged_ids) == 1
     assert report.merged_ids[0].old_openalex_id == "A5035293995"
     assert report.merged_ids[0].new_openalex_id == "A5099990001"
+
+
+def test_approve_author_reapproval_clears_stale_links_gcs_upload_and_merged_id_rewrites(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from _fake_gcs import FakeGcsBackend
+    from labpaper.authors import (
+        MergedAuthorAlert,
+        SweepReport,
+        apply_merged_id_rewrites,
+        approve_author,
+        load_curated_dossiers,
+    )
+
+    today = dt.date(2026, 6, 1)
+    root = init_store(tmp_path / "store")
+    tables = PaperTables.load(root, today)
+    dossier_v1 = _yuan_dossier()
+    backend = FakeGcsBackend()
+
+    # Initial approval against local tables + direct GCS inbox upload.
+    approve_author(
+        dossier_v1,
+        tables=tables,
+        gcs_backend=backend,
+        site="lims",
+        batch_id="auth-v1",
+        actor="curator",
+        now="2026-06-01T10:00:00Z",
+    )
+    assert backend.head("inbox/lims/auth-v1/_READY.json") is not None
+
+    # Re-approval removes W8888888 from excluded_papers and A5099999999 from excluded_openalex_ids.
+    dossier_v2 = replace(
+        dossier_v1,
+        excluded_openalex_ids=(),
+        excluded_papers=(),
+        included_openalex_ids=("A5067890001", "A5067890002"),
+    )
+    approve_author(
+        dossier_v2,
+        tables=tables,
+        gcs_backend=backend,
+        site="lims",
+        batch_id="auth-v2",
+        actor="curator",
+        now="2026-06-02T10:00:00Z",
+    )
+    loaded = load_curated_dossiers(tables)
+    assert len(loaded) == 1
+    assert loaded[0].excluded_openalex_ids == ()
+    assert loaded[0].excluded_papers == ()
+    assert loaded[0].included_openalex_ids == ("A5067890001", "A5067890002")
+
+    # apply_merged_id_rewrites updates curated_author_links and logs curation_audit.
+    sweep = SweepReport(
+        merged_ids=(
+            MergedAuthorAlert(
+                author_id="t2:junying-yuan",
+                old_openalex_id="A5067890002",
+                new_openalex_id="A5067899999",
+            ),
+        )
+    )
+    rewritten = apply_merged_id_rewrites(tables, sweep, actor="bot", now="2026-06-03T08:00:00Z")
+    assert rewritten == 1
+    loaded_after = load_curated_dossiers(tables)
+    assert loaded_after[0].included_openalex_ids == ("A5067890001", "A5067899999")
+    assert any(
+        a["target_table"] == "curated_author_links" and "A5067899999" in str(a["detail_json"])
+        for a in tables.curation_audit
+    )
