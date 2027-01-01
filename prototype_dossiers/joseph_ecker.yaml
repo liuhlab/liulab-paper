@@ -1,0 +1,77 @@
+# THROWAWAY PROTOTYPE DOSSIER — ticket #10 (branch: prototype/tier2-and-inventory)
+# Tier-2 curated author profile following the settled schema in issue #8.
+schema_version: 0.1-prototype
+author_id: t2:joseph-r-ecker
+canonical_name: Joseph R. Ecker
+name_variants:
+  - Joseph R. Ecker
+  - Joseph Robert Ecker
+  - Joe Ecker
+  - J. R. Ecker
+orcids:
+  - "0000-0001-5799-5895"
+research_focus: >
+  Plant and mammalian epigenomics, DNA methylation, single-cell brain cell-type atlases
+  (BICCN/BICAN), Arabidopsis hormone signaling.
+
+career_timeline:
+  - institution: University of Pennsylvania
+    ror: "https://ror.org/00b30xv10"
+    openalex_lineage_ids: ["I79576946"]
+    start_year: 1987
+    end_year: 2000
+    role: Assistant, Associate, Full Professor
+    source: orcid_v3
+  - institution: Salk Institute for Biological Studies
+    ror: "https://ror.org/03xez1567"
+    openalex_lineage_ids: ["I1307098950"]
+    start_year: 2000
+    end_year: null
+    role: Professor
+    source: orcid_v3
+  - institution: Howard Hughes Medical Institute
+    ror: "https://ror.org/006w34k90"
+    openalex_lineage_ids: ["I1344073410"]
+    start_year: 2011
+    end_year: 2026
+    role: Investigator
+    source: orcid_v3
+  - institution: University of California San Diego
+    ror: "https://ror.org/0168r3w48"
+    openalex_lineage_ids: ["I36258959"]
+    start_year: 2005
+    end_year: null
+    role: Adjunct / joint affiliation on Salk-UCSD collaborations
+    source: openalex_profile
+
+included_openalex_ids:
+  - id: A5035293995
+    note: Primary claimed profile (671 works, ORCID 0000-0001-5799-5895)
+  - id: A5129622705
+    note: ORCID-less split holding 2026 Salk/HHMI brain-atlas papers
+  - id: A5037372005
+    note: "ORCID-less 'Joe Ecker' split (2026 Salk papers)"
+  - id: A5129987806
+    note: "ORCID-linked splinter whose display_name was mis-assigned to co-author 'Grace XY Zheng' on W7138845287"
+  - id: A5169587309
+    note: "ORCID-less 'Joseph Robert Ecker' Salk 2016 stub"
+
+excluded_openalex_ids:
+  - id: A5108743085
+    reason: Homonym J. G. Ecker (Rensselaer Polytechnic Institute, optimization)
+  - id: A5060474236
+    reason: Homonym Joseph A. Ecker (Ionis Pharmaceuticals)
+
+included_papers: []
+excluded_papers: []
+
+tracking:
+  active: true
+  since_year: 2024
+  position_filter: any
+  include_types: [article, review, preprint]
+
+curation:
+  status: approved_prototype
+  reviewed_at: "2027-01-01"
+  notes: Prototype dossier for Wayfinder ticket #10 stress test.

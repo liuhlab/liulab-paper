@@ -1,0 +1,83 @@
+# THROWAWAY PROTOTYPE DOSSIER — ticket #10 (branch: prototype/tier2-and-inventory)
+# Tier-2 curated author profile following the settled schema in issue #8.
+schema_version: 0.1-prototype
+author_id: t2:michael-e-greenberg
+canonical_name: Michael E. Greenberg
+name_variants:
+  - Michael E. Greenberg
+  - Michael Eldon Greenberg
+  - M. E. Greenberg
+orcids:
+  - "0000-0003-1380-2160"
+research_focus: >
+  Activity-dependent neuronal transcription, FOS/NPAS4/BDNF signaling,
+  neurodevelopment, synaptic plasticity, and proteostasis.
+
+career_timeline:
+  - institution: Rockefeller University
+    ror: "https://ror.org/0420db125"
+    openalex_lineage_ids: ["I83399316"]
+    start_year: 1979
+    end_year: 1985
+    role: Graduate / early career
+    source: openalex_profile
+  - institution: New York University / NYU Langone Health
+    ror: "https://ror.org/0190ak572"
+    openalex_lineage_ids: ["I57206974", "I4210086933"]
+    start_year: 1984
+    end_year: 1988
+    role: Postdoctoral Fellow
+    source: openalex_profile
+  - institution: Harvard Medical School / Harvard University
+    ror: "https://ror.org/03vek6s52"
+    openalex_lineage_ids: ["I136199984"]
+    start_year: 1986
+    end_year: null
+    role: Chair and Professor of Neurobiology
+    source: orcid_v3
+  - institution: Boston Children's Hospital
+    ror: "https://ror.org/00dvg7y05"
+    openalex_lineage_ids: ["I1288882113"]
+    start_year: 1994
+    end_year: 2021
+    role: F.M. Kirby Neurobiology Center
+    source: openalex_profile
+  - institution: Howard Hughes Medical Institute
+    ror: "https://ror.org/006w34k90"
+    openalex_lineage_ids: ["I1344073410"]
+    start_year: 1993
+    end_year: 2008
+    role: Investigator
+    source: openalex_profile
+
+included_openalex_ids:
+  - id: A5068099853
+    note: Primary unclaimed profile (350 works, ORCID 0000-0003-1380-2160)
+  - id: A5111668102
+    note: "Mixed split ('M. E. Greenberg', 2 works: 1 legitimate 2011 HMS review + 1 unrelated 2009 vascular paper W2184585827)"
+  - id: A5009516063
+    note: "ORCID-less split ('E Greenberg Michael', 2016 autism paper W2750292332)"
+
+excluded_openalex_ids:
+  - id: A5051311780
+    reason: "Homonym Michael E. Greenberg at Sanofi/CSL/GSK (influenza vaccines, ORCID 0000-0002-4085-4348)"
+
+included_papers:
+  - id: W7255219833
+    doi: "10.64898/2026.12.23.776224"
+    reason: "2026 HMS Neurobiology bioRxiv paper stolen onto Sanofi homonym A5051311780 (arrived with raw_orcid: null)"
+
+excluded_papers:
+  - id: W2184585827
+    reason: Unrelated 2009 vascular-protein paper mixed into split A5111668102
+
+tracking:
+  active: true
+  since_year: 2024
+  position_filter: any
+  include_types: [article, review, preprint]
+
+curation:
+  status: approved_prototype
+  reviewed_at: "2027-01-01"
+  notes: Prototype dossier for Wayfinder ticket #10 stress test.

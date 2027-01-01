@@ -1,0 +1,79 @@
+# THROWAWAY PROTOTYPE DOSSIER — ticket #10 (branch: prototype/tier2-and-inventory)
+# Tier-2 curated author profile following the settled schema in issue #8.
+schema_version: 0.1-prototype
+author_id: t2:junying-yuan
+canonical_name: Junying Yuan
+name_variants:
+  - Junying Yuan
+  - Yuan Junying
+  - Yuan J Y
+  - J. Yuan
+orcids:
+  - "0000-0003-2405-6036"
+research_focus: >
+  Regulated cell death (apoptosis, necroptosis, RIPK1/RIPK3, caspases),
+  autophagy, and neurodegeneration.
+
+career_timeline:
+  - institution: Massachusetts General Hospital
+    ror: "https://ror.org/002pd6e78"
+    openalex_lineage_ids: ["I4210087915", "I48633490"]
+    start_year: 1990
+    end_year: 1996
+    role: Principal Investigator
+    source: orcid_v3
+  - institution: Harvard Medical School / Harvard University
+    ror: "https://ror.org/03vek6s52"
+    openalex_lineage_ids: ["I136199984"]
+    start_year: 1996
+    end_year: 2020
+    # Note: legacy collaborative papers with HMS affiliation continued appearing through 2023-2025!
+    role: Elizabeth D. Hay Professor of Cell Biology
+    source: orcid_v3
+  - institution: Shanghai Institute of Organic Chemistry (SIOC) / IRCBC, Chinese Academy of Sciences
+    ror: "https://ror.org/01y3hvq34"
+    # Critical entity nuance: OpenAlex maps IRCBC raw strings primarily to SIOC (I4210112946)
+    # and CAS (I19820366), rarely to standalone IRCBC (I4210162780). We list SIOC + standalone
+    # IRCBC (and NOT root CAS I19820366 alone!) so CAS homonyms in other institutes don't slip through.
+    openalex_lineage_ids: ["I4210112946", "I4210162780"]
+    raw_affiliation_keywords:
+      - "interdisciplinary research center on biology and chemistry"
+      - "interdisciplinary research center of biology and chemistry"
+      - "shanghai institute of organic chemistry"
+      - "ircbc"
+    start_year: 2005
+    end_year: null
+    role: Director, IRCBC (collaborative since 2005; primary since 2020)
+    source: orcid_v3_plus_openalex
+
+included_openalex_ids:
+  - id: A5085141843
+    note: Primary unclaimed profile (331 works, ORCID 0000-0003-2405-6036; contaminated with Shanxi/Zhengzhou homonyms)
+  - id: A5113531950
+    note: Major ORCID-linked split (28 works, 17.7k citations; also contaminated with Zhengzhou/Rockefeller?)
+  - id: A5122382133
+    note: Recent 2026 ORCID-linked split (2 IRCBC/SIOC papers)
+  - id: A5106222884
+    note: ORCID-less historical stub (1996 Ice/ced-3 paper)
+
+excluded_openalex_ids:
+  - id: A5014174880
+    reason: Homonym (non-SIOC/non-HMS)
+
+included_papers: []
+
+excluded_papers:
+  - id: W7164642826
+    doi: "10.21203/rs.3.rs-9745803/v1"
+    reason: "2026 Shanxi Provincial Cancer Hospital / Shanxi Medical University homonym merged onto A5085141843 (STK33 spermatocytes, raw_orcid: null)"
+
+tracking:
+  active: true
+  since_year: 2024
+  position_filter: any
+  include_types: [article, review, preprint]
+
+curation:
+  status: approved_prototype
+  reviewed_at: "2027-01-01"
+  notes: Prototype dossier for Wayfinder ticket #10 stress test.
