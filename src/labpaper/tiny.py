@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from labpaper.catalog import build_catalog
 from labpaper.keys import is_local_key, norm_doi, paper_key
 from labpaper.paths import MARKER, init_store
-from labpaper.tables import PaperTables
+from labpaper.tables import PaperTables, release_dir
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +59,7 @@ def build_tiny_store(
     release_id: str = "tiny-0001",
     curated_authors: Iterable[Mapping[str, Any]] = (),
     curation_notes: Iterable[Mapping[str, Any]] = (),
+    build_sqlite: bool = True,
 ) -> Path:
     """Build a self-contained temporary store with real immutable releases and paper files.
 
@@ -78,6 +80,8 @@ def build_tiny_store(
         Optional rows for ``curated_authors``.
     curation_notes : iterable of mapping, optional
         Optional rows for ``curation_notes``.
+    build_sqlite : bool
+        When True (default), also build ``catalog.sqlite`` inside the release directory.
 
     Returns
     -------
@@ -162,5 +166,7 @@ def build_tiny_store(
     for note_row in curation_notes:
         tables.put_curation_note(note_row)
 
-    tables.save(day, release_id=release_id)
+    committed = tables.save(day, release_id=release_id)
+    if build_sqlite:
+        build_catalog(release_dir(store_root, committed))
     return store_root
