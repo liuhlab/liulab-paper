@@ -11,11 +11,13 @@ import typer
 
 from labpaper import __version__ as _package_version
 from labpaper._gcs import GoogleCloudStorageBackend, SubprocessRclone
+from labpaper.authors import authors_app
 from labpaper.compactor import compact as run_compact
 from labpaper.errors import LabPaperError
 from labpaper.hpc import apply_offline
 from labpaper.hpc import pull_delta as run_pull_delta
 from labpaper.hpc import push_batch as run_push_batch
+from labpaper.migrate import migrate_gcs, migrate_local
 from labpaper.paths import resolve_root
 from labpaper.status import evaluate_health, read_status
 from labpaper.subset import export_subset
@@ -25,6 +27,7 @@ app = typer.Typer(
     help="Shared paper, supplement, and author store for the Liu Lab.",
     no_args_is_help=True,
 )
+app.add_typer(authors_app, name="authors")
 
 
 def _read_keys(keys_file: Path | None, key: list[str] | None) -> list[str]:
@@ -308,3 +311,64 @@ def push_batch(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(marker.batch_id)
+
+
+@app.command(name="migrate-from-labdata")
+def migrate_from_labdata(
+    root: Annotated[
+        Path | None,
+        typer.Option("--root", help="Local legacy liulab-data paper store root."),
+    ] = None,
+    bucket: Annotated[
+        str | None,
+        typer.Option("--bucket", help="GCS bucket containing a legacy liulab-data paper store."),
+    ] = None,
+    prefix: Annotated[
+        str,
+        typer.Option("--prefix", help="Optional object prefix within the GCS bucket."),
+    ] = "",
+    credentials: Annotated[
+        Path | None,
+        typer.Option("--credentials", help="Service-account JSON key file for GCS."),
+    ] = None,
+    release_id: Annotated[
+        str | None,
+        typer.Option("--release-id", help="Explicit immutable release ID for the initial release."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Verify legacy metadata and counts without writing any files or GCS objects.",
+        ),
+    ] = False,
+) -> None:
+    """Upgrade a legacy ``liulab-data`` store in place without touching ``papers/``."""
+    if root is not None and bucket is not None:
+        typer.echo("error: pass either --root or --bucket, not both", err=True)
+        raise typer.Exit(code=2)
+    if root is None and bucket is None:
+        typer.echo("error: pass --root for local migration or --bucket for GCS migration", err=True)
+        raise typer.Exit(code=2)
+
+    try:
+        if bucket is not None:
+            backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+            with tempfile.TemporaryDirectory(prefix="labpaper-migrate-") as tmp:
+                report = migrate_gcs(
+                    backend,
+                    Path(tmp),
+                    release_id=release_id,
+                    dry_run=dry_run,
+                )
+        else:
+            assert root is not None
+            report = migrate_local(root, release_id=release_id, dry_run=dry_run)
+    except (LabPaperError, FileNotFoundError, ValueError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"release={report.release_id} mode={report.mode} papers={report.papers_migrated} "
+        f"files={report.files_verified} copied_checked={report.copied_files_checked}"
+    )
