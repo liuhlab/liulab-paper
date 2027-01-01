@@ -17,22 +17,22 @@ same versions the tests ran on.
 ## Use it
 
 ```python
-from labpaper import greet
+from labpaper import paper_key
 
-print(greet("lab"))
+print(paper_key("PMID:39637862"))
 ```
 
-The same thing from a shell:
+Print the installed version from a shell:
 
 ```bash
-pixi run labpaper greet lab
+pixi run labpaper version
 ```
 
 The [API reference](api.md) has the full list, built from the docstrings in `src/`.
 
 ## Check your work
 
-One command runs the linters, the type checker and the tests:
+One command runs the linters, the type checker, and the tests:
 
 ```bash
 pixi run check

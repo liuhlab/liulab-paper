@@ -1,29 +1,24 @@
-"""The command line. One verb and a version, so `[project.scripts]` has something to register.
+"""Command-line interface for ``labpaper``."""
 
-Typer, because every lab repo that ships a command line uses it: one `typer.Typer` named
-`app`, `no_args_is_help=True` so a bare invocation prints help instead of nothing, and a
-`version` command. A larger surface grows by mounting sub-apps with `app.add_typer`.
-"""
-
-from typing import Annotated
+from __future__ import annotations
 
 import typer
 
 from labpaper import __version__ as _package_version
-from labpaper.core import greet as _greet
 
-#: What `[project.scripts]` registers. Typer builds the parser from the signatures below, so
-#: a verb is a function and its help is the docstring.
-app = typer.Typer(help="The placeholder command.", no_args_is_help=True)
+#: Root Typer application registered by ``[project.scripts]``.
+app = typer.Typer(
+    help="Shared paper, supplement, and author store for the Liu Lab.",
+    no_args_is_help=True,
+)
+
+
+@app.callback()
+def main() -> None:
+    """Manage Liu Lab papers, supplements, figures, and authors."""
 
 
 @app.command()
 def version() -> None:
     """Print the installed package version."""
     typer.echo(_package_version)
-
-
-@app.command()
-def greet(name: Annotated[str, typer.Argument(help="Who to greet.")] = "world") -> None:
-    """Print a greeting addressed to NAME."""
-    typer.echo(_greet(name))
