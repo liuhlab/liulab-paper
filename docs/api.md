@@ -11,7 +11,7 @@ matches its code fails the tests.
 Write one where it makes the object easier to use, and leave it out where it would not.
 An example nobody keeps up to date is worse than none.
 
-Keep an example cheap, offline and deterministic. It has to give the same answer on any
+Keep an example cheap, offline, and deterministic. It has to give the same answer on any
 machine, with no network. A line that cannot do that needs `# doctest: +SKIP` at the end of
 that line.
 
@@ -24,7 +24,13 @@ Two things about that marker are easy to get backwards:
 
 ## labpaper
 
-::: labpaper.core.greet
+::: labpaper.keys.paper_key
+
+::: labpaper.tables.PaperTables
+
+::: labpaper.lock.store_lock
+
+::: labpaper.tiny.build_tiny_store
 
 ## The command line
 

@@ -18,7 +18,16 @@ classifiers = [
 ]
 # hatch-vcs reads the newest git tag. Never add a `version` key.
 dynamic = ["version"]
-dependencies = ["typer>=0.12"]
+dependencies = [
+    "typer>=0.12",
+    "pyarrow>=18",
+    "zstandard>=0.23",
+    "pyyaml>=6.0",
+    "google-cloud-storage>=2.18",
+]
+
+[project.optional-dependencies]
+pdf = ["pymupdf>=1.24", "pillow>=10.0"]
 
 [project.scripts]
 labpaper = "labpaper.cli:app"
@@ -52,6 +61,10 @@ liulab-paper = { path = ".", editable = true }
 [tool.pixi.dependencies]
 python = "3.13.*"
 typer = ">=0.12"
+pyarrow = ">=18"
+zstandard = ">=0.23"
+pyyaml = ">=6.0"
+google-cloud-storage = ">=2.18"
 ruff = "*"
 # Exact: Pylance is pyright, so the editor and CI must give one verdict.
 pyright = "==1.1.411"
@@ -61,12 +74,16 @@ vale = "3.19.0.*"
 markdownlint-cli2 = "*"
 # markdownlint-cli2's package does not bound `nodejs`, so this is the floor its `engines.node` asks.
 nodejs = ">=22"
-# For conformance, which parses mkdocs.yml and runs in `default`.
-pyyaml = "*"
 
 [tool.pixi.feature.test.dependencies]
 pytest = "*"
 pytest-timeout = "*"
+
+# Optional PDF/raster extra: kept out of `[project.dependencies]` so lean consumers (LIMS,
+# `liulab-runtime` align-rna) never pull `pymupdf`/`libdeflate`, while local `default` tests it.
+[tool.pixi.feature.pdf.dependencies]
+pymupdf = ">=1.24"
+pillow = ">=10.0"
 
 # Exact: at 0.0.x nothing promises the next patch is compatible.
 [tool.pixi.feature.docs.dependencies]
@@ -82,7 +99,7 @@ docs-build = "zensical build --clean --strict"
 # `default` takes `test` so pyright can resolve pytest, and not `docs`, so `pixi run check`
 # never installs the site builder.
 [tool.pixi.environments]
-default = { features = ["test"], solve-group = "default" }
+default = { features = ["test", "pdf"], solve-group = "default" }
 docs = { features = ["docs"], solve-group = "default" }
 
 [tool.pixi.tasks]

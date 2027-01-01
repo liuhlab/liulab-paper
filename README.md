@@ -14,15 +14,15 @@ pixi install
 ## Use it
 
 ```python
-from labpaper import greet
+from labpaper import paper_key
 
-print(greet("lab"))
+print(paper_key("PMID:39637862"))
 ```
 
-The same thing from a shell:
+Print the installed version from a shell:
 
 ```bash
-pixi run labpaper greet lab
+pixi run labpaper version
 ```
 
 ## Check your work
@@ -31,8 +31,8 @@ pixi run labpaper greet lab
 pixi run check
 ```
 
-That runs the linters, the type checker and the tests. It reports every failure at once, so read to
-the bottom before you fix anything.
+That runs the linters, the type checker, and the tests. It reports every failure at once, so
+read to the bottom before you fix anything.
 
 ## Read the docs
 
