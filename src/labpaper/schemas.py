@@ -60,6 +60,7 @@ CURATION_NOTE_KINDS: tuple[str, ...] = (
     "tag",
     "review_decision",
     "promotion",
+    "needs_review",
 )
 
 _AUTHOR_STRUCT = pa.struct([("name", pa.string()), ("affiliations", pa.list_(pa.string()))])
@@ -254,10 +255,13 @@ PAPER_AUTHORS = TableSpec(
             pa.field("position", pa.int32(), nullable=False),
             ("author_key", pa.string()),
             ("display_name", pa.string()),
+            ("orcid", pa.string()),
             ("raw_orcid", pa.string()),
             ("author_position", pa.string()),
             ("is_corresponding", pa.bool_()),
+            ("equal_contrib", pa.bool_()),
             ("institutions", pa.list_(_INSTITUTION_STRUCT)),
+            ("institution_rors", pa.list_(pa.string())),
             ("raw_affiliations", pa.list_(pa.string())),
             ("source", pa.string()),
         ]
