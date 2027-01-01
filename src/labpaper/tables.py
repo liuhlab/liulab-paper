@@ -512,6 +512,12 @@ class PaperTables:
         full = whole_row(CURATED_AUTHOR_LINKS, row)
         self._curated_author_links[_curated_link_key(full)] = full
 
+    def drop_curated_author_link(
+        self, author_id: str, link_kind: str, target_id: str
+    ) -> dict[str, Any] | None:
+        """Remove one Tier-2 ``curated_author_links`` row if present and return it."""
+        return self._curated_author_links.pop((author_id, link_kind, target_id), None)
+
     def put_curation_note(self, row: Mapping[str, Any]) -> None:
         """Insert or replace a shared ``curation_notes`` row."""
         full = whole_row(CURATION_NOTES, {**row, "paper": paper_key(str(row["paper"]))})

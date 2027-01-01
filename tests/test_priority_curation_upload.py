@@ -243,6 +243,33 @@ def test_verify_pdf_effective_dpi_ignores_header_and_renders_main_and_extended_d
     report_low = verify_pdf_quality(low_pdf)
     assert report_low.state == "lost"
 
+    # 3b. Pure-vector PDF figure (0 images, <150 drawings) -> held (not lost).
+    vec_pdf = _make_pdf_bytes([{"drawings": 20}])
+    report_vec = verify_pdf_quality(vec_pdf)
+    assert report_vec.state == "held"
+    assert report_vec.has_composite is True or report_vec.reason == "vector_figure"
+
+    # 3c. Scanned-only PDF (1+ large full-page image, <20 text chars, 0 drawings) -> degraded.
+    scan_img = _make_image_bytes(1800, 2400, fmt="JPEG")
+    scan_pdf = _make_pdf_bytes([{"images": [{"rect": (0, 0, 595, 842), "bytes": scan_img}]}])
+    report_scan = verify_pdf_quality(scan_pdf)
+    assert report_scan.state == "degraded"
+    assert report_scan.reason == "scanned_pdf"
+
+    # 3d. Full-page single-image XObject with OCR text and 0 drawings at <250 DPI -> degraded.
+    ocr_scan_img = _make_image_bytes(1200, 1600, fmt="JPEG")
+    ocr_scan_pdf = _make_pdf_bytes(
+        [
+            {
+                "text": "Hidden OCR text layer exceeding twenty characters for a scanned page.",
+                "images": [{"rect": (0, 0, 595, 842), "bytes": ocr_scan_img}],
+            }
+        ]
+    )
+    report_ocr_scan = verify_pdf_quality(ocr_scan_pdf)
+    assert report_ocr_scan.state == "degraded"
+    assert report_ocr_scan.reason == "scanned_pdf"
+
     # 4. 300-DPI composite render captures BOTH main_fig and extended_data captions as valid PNGs.
     rendered = render_pdf_figure_pages(hi_pdf, dpi=300)
     assert "Figure 1" in rendered
@@ -983,7 +1010,10 @@ def test_ingest_upload_accepts_valid_asset_supersedes_and_emits_lims_batch(
     items_by_id = {r["item_id"]: r for r in tables.items if r["paper"] == key}
     assert items_by_id["fig1"]["state"] == "held"
     assert any(
-        a["action"] == "ingest_upload" and a["actor"] == "alice" for a in tables.curation_audit
+        a["action"] == "ingest_upload"
+        and a["actor"] == "alice"
+        and a["target_key"] == f"{key}:figure:Figure_1_highres.png"
+        for a in tables.curation_audit
     )
 
     # Verify inbox/lims/<batch_id>/{payload/...,delta.jsonl,_READY.json} contract.
@@ -1137,19 +1167,73 @@ def test_ingest_upload_degraded_figure_requires_force_degraded_and_cli_command(
     assert cli_res.exit_code == 0, cli_res.output
     assert (inbox_root / "inbox" / "lims" / "cli-batch-001" / "_READY.json").is_file()
 
-    # Lazy-import invariant across ALL three modules owned by #21.
-    proc = subprocess.run(
+    # Mounted top-level `labpaper ingest-upload` on root CLI works identically.
+    from _fake_gcs import FakeGcsBackend
+    from labpaper.cli import app as root_app
+
+    root_cli_res = runner.invoke(
+        root_app,
         [
-            sys.executable,
-            "-c",
-            (
-                "import sys, labpaper.verify, labpaper.priority_assets, labpaper.upload; "
-                "bad = [m for m in ('pymupdf', 'fitz', 'PIL') if m in sys.modules]; "
-                "assert not bad, f'eagerly imported: {bad}'"
-            ),
+            "ingest-upload",
+            "--root",
+            str(store_root),
+            "--paper",
+            key,
+            "--file",
+            str(good_file),
+            "--kind",
+            "figure",
+            "--item",
+            "fig1",
+            "--uploader",
+            "dave",
+            "--note",
+            "Root CLI upload",
+            "--inbox-root",
+            str(inbox_root),
+            "--batch-id",
+            "cli-batch-root-002",
         ],
-        check=True,
-        capture_output=True,
-        text=True,
     )
-    assert proc.returncode == 0
+    assert root_cli_res.exit_code == 0, root_cli_res.output
+    assert (inbox_root / "inbox" / "lims" / "cli-batch-root-002" / "_READY.json").is_file()
+
+    # Metadata-only LIMS VM mode: tables=None + gcs_backend uploads directly without local mirror.
+    backend = FakeGcsBackend()
+    gcs_res = ingest_upload(
+        None,
+        key,
+        good_file,
+        "figure",
+        ["fig1"],
+        uploader="erin",
+        source_note="LIMS direct GCS upload",
+        today=today,
+        gcs_backend=backend,
+        batch_id="lims-gcs-001",
+        now="2026-06-01T14:00:00Z",
+    )
+    assert gcs_res.paper_key == key
+    assert gcs_res.state == "held"
+    assert gcs_res.rel_path == "papers/39000nnn/39000032/fig/fig_good.png"
+    assert gcs_res.batch_dir is None
+    assert backend.head("inbox/lims/lims-gcs-001/_READY.json") is not None
+    ready_puts = [
+        meta
+        for op, name, meta in backend.ops
+        if op == "put" and name == "inbox/lims/lims-gcs-001/_READY.json"
+    ]
+    assert ready_puts
+    assert ready_puts[0]["if_generation_match"] == 0
+    assert backend.get_bytes(f"inbox/lims/lims-gcs-001/payload/{gcs_res.rel_path}")[0] == (
+        good_file.read_bytes()
+    )
+    delta_raw, _ = backend.get_bytes("inbox/lims/lims-gcs-001/delta.jsonl")
+    ops_parsed = [json.loads(line) for line in delta_raw.decode("utf-8").splitlines() if line]
+    assert {op["table"] for op in ops_parsed} == {
+        "files",
+        "paper_items",
+        "paper_item_files",
+        "curation_audit",
+    }
+    assert all(op["role"] == "lims" for op in ops_parsed)

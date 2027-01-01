@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import os
 import re
@@ -17,6 +16,7 @@ from typing import Annotated, Any
 import typer
 import yaml
 
+from labpaper._gcs import GcsBackend
 from labpaper._http import (
     RETRY_STATUSES,
     USER_AGENT,
@@ -30,6 +30,7 @@ from labpaper._http import (
 )
 from labpaper.curation import add_source, is_priority
 from labpaper.errors import LabPaperError
+from labpaper.inbox import DeltaOp, upload_inbox_batch, write_local_batch
 from labpaper.keys import new_local_key, norm_doi
 from labpaper.keys import paper_key as canonical_paper_key
 from labpaper.lock import store_lock
@@ -42,6 +43,7 @@ from labpaper.openalex import (
     OpenAlexClient,
     OpenAlexInstitution,
     OpenAlexWork,
+    load_accounts,
     reconstruct_abstract,
     short_openalex_id,
 )
@@ -1910,17 +1912,12 @@ def _validate_dossier(
     return tuple(orcids), inc_ids, exc_ids, inc_papers, exc_papers
 
 
-def _json_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v) for k, v in row.items()
-    }
-
-
 def approve_author(
     dossier: AuthorDossier,
     *,
     tables: PaperTables | None = None,
     inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
     site: str = "lims",
     batch_id: str | None = None,
     actor: str = "curator",
@@ -1937,6 +1934,8 @@ def approve_author(
         ``curated_author_links``, and ``curation_audit``).
     inbox_root : pathlib.Path, optional
         Root path where ``inbox/<site>/<batch_id>/{delta.jsonl,_READY.json}`` is emitted.
+    gcs_backend : GcsBackend, optional
+        Optional GCS backend to upload the curation batch directly via ``upload_inbox_batch``.
     site : str
         Producer site identifier (default ``"lims"``).
     batch_id : str, optional
@@ -1963,12 +1962,14 @@ def approve_author(
         or _parse_iso_date(ts)
         or dt.datetime.now(dt.UTC).date()
     )
+    emit_batch = inbox_root is not None or gcs_backend is not None
     resolved_batch_id = (
         batch_id or f"{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}-{os.urandom(3).hex()}"
     )
 
+    author_id = dossier.author_id.strip()
     author_row: dict[str, Any] = {
-        "author_id": dossier.author_id.strip(),
+        "author_id": author_id,
         "canonical_name": dossier.canonical_name.strip(),
         "name_variants": list(dossier.name_variants),
         "orcids": list(orcids),
@@ -1998,7 +1999,7 @@ def approve_author(
         for target_id in targets:
             link_rows.append(
                 {
-                    "author_id": author_row["author_id"],
+                    "author_id": author_id,
                     "link_kind": link_kind,
                     "target_id": target_id,
                     "doi": None,
@@ -2013,9 +2014,9 @@ def approve_author(
         "actor": actor,
         "role": "human",
         "site": site,
-        "batch_id": resolved_batch_id if inbox_root is not None else None,
+        "batch_id": resolved_batch_id if emit_batch else None,
         "target_table": "curated_authors",
-        "target_key": author_row["author_id"],
+        "target_key": author_id,
         "action": "approve_author",
         "detail_json": json.dumps(
             {
@@ -2029,70 +2030,176 @@ def approve_author(
         ),
     }
 
+    new_link_keys = {
+        (link["author_id"], link["link_kind"], link["target_id"]) for link in link_rows
+    }
+    removed_links: list[dict[str, Any]] = []
     if tables is not None:
+        stale_links = [
+            dict(existing)
+            for existing in list(tables.curated_author_links)
+            if str(existing["author_id"]) == author_id
+            and (
+                str(existing["author_id"]),
+                str(existing["link_kind"]),
+                str(existing["target_id"]),
+            )
+            not in new_link_keys
+        ]
+        for stale in stale_links:
+            tables.drop_curated_author_link(
+                str(stale["author_id"]),
+                str(stale["link_kind"]),
+                str(stale["target_id"]),
+            )
+            removed_links.append(stale)
         tables.put_curated_author(author_row)
         for link in link_rows:
             tables.put_curated_author_link(link)
         tables.append_audit(audit_row)
 
-    if inbox_root is None:
+    if not emit_batch:
         return None
 
-    root_path = Path(inbox_root)
-    inbox_base = root_path if root_path.name == "inbox" else root_path / "inbox"
-    batch_dir = inbox_base / site / resolved_batch_id
-    batch_dir.mkdir(parents=True, exist_ok=True)
-
-    delta_ops: list[dict[str, Any]] = [
-        {
-            "op": "upsert",
-            "table": "curated_authors",
-            "role": "human",
-            "ts": ts,
-            "actor": actor,
-            "row": _json_row(author_row),
-        },
+    delta_ops: list[DeltaOp] = [
+        DeltaOp(
+            op="upsert",
+            table="curated_authors",
+            role="human",
+            ts=ts,
+            actor=actor,
+            row=author_row,
+        ),
         *[
-            {
-                "op": "upsert",
-                "table": "curated_author_links",
-                "role": "human",
-                "ts": ts,
-                "actor": actor,
-                "row": _json_row(link),
-            }
+            DeltaOp(
+                op="delete",
+                table="curated_author_links",
+                role="human",
+                ts=ts,
+                actor=actor,
+                row=stale,
+            )
+            for stale in removed_links
+        ],
+        *[
+            DeltaOp(
+                op="upsert",
+                table="curated_author_links",
+                role="human",
+                ts=ts,
+                actor=actor,
+                row=link,
+            )
             for link in link_rows
         ],
-        {
-            "op": "append",
-            "table": "curation_audit",
-            "role": "human",
-            "ts": ts,
-            "actor": actor,
-            "row": _json_row(audit_row),
-        },
+        DeltaOp(
+            op="append",
+            table="curation_audit",
+            role="human",
+            ts=ts,
+            actor=actor,
+            row=audit_row,
+        ),
     ]
 
-    delta_bytes = (
-        "\n".join(json.dumps(entry, sort_keys=True) for entry in delta_ops) + "\n"
-    ).encode("utf-8")
-    delta_sha256 = hashlib.sha256(delta_bytes).hexdigest()
-    write_atomic(batch_dir / "delta.jsonl", delta_bytes)
-
-    ready_payload = {
-        "batch_id": resolved_batch_id,
-        "site": site,
-        "role": "human",
-        "created_at": ts,
-        "delta_sha256": delta_sha256,
-        "op_count": len(delta_ops),
-        "payloads": [],
-    }
-    write_atomic(
-        batch_dir / "_READY.json",
-        json.dumps(ready_payload, indent=2, sort_keys=True) + "\n",
-    )
+    batch_dir: Path | None = None
+    if inbox_root is not None:
+        root_path = Path(inbox_root)
+        inbox_base = root_path if root_path.name == "inbox" else root_path / "inbox"
+        batch_dir = write_local_batch(
+            inbox_base / site / resolved_batch_id,
+            site,
+            resolved_batch_id,
+            delta_ops,
+            role="human",
+            created_at=ts,
+        )
+    if gcs_backend is not None:
+        upload_inbox_batch(
+            gcs_backend,
+            site,
+            resolved_batch_id,
+            delta_ops,
+            role="human",
+            created_at=ts,
+        )
     return batch_dir
+
+
+def apply_merged_id_rewrites(
+    tables: PaperTables,
+    report: SweepReport,
+    *,
+    actor: str = "bot",
+    now: str | None = None,
+) -> int:
+    """Rewrite merged ``included_openalex_id`` links in ``curated_author_links`` from a sweep.
+
+    Parameters
+    ----------
+    tables : PaperTables
+        Loaded mutable store tables updated in place.
+    report : SweepReport
+        Findings returned by :func:`weekly_author_sweep`.
+    actor : str
+        Actor recorded on rewritten links and ``curation_audit`` entries.
+    now : str, optional
+        Optional ISO-8601 UTC timestamp override.
+
+    Returns
+    -------
+    int
+        Number of merged OpenAlex ID links rewritten.
+    """
+    ts = now or utc_stamp()
+    rewritten = 0
+    for alert in report.merged_ids:
+        aid = alert.author_id
+        old_id = short_openalex_id(alert.old_openalex_id) or alert.old_openalex_id
+        new_id = short_openalex_id(alert.new_openalex_id) or alert.new_openalex_id
+        if not old_id or not new_id or old_id == new_id:
+            continue
+        existing = tables.drop_curated_author_link(aid, "included_openalex_id", old_id)
+        if existing is None:
+            continue
+        already_present = any(
+            str(lnk["author_id"]) == aid
+            and str(lnk["link_kind"]) == "included_openalex_id"
+            and str(lnk["target_id"]) == new_id
+            for lnk in tables.curated_author_links
+        )
+        if not already_present:
+            tables.put_curated_author_link(
+                {
+                    **existing,
+                    "target_id": new_id,
+                    "reason": f"merged_from:{old_id}",
+                    "added_at": ts,
+                    "added_by": actor,
+                }
+            )
+        tables.append_audit(
+            {
+                "timestamp": ts,
+                "actor": actor,
+                "role": "bot" if actor == "bot" else "human",
+                "site": "local",
+                "batch_id": None,
+                "target_table": "curated_author_links",
+                "target_key": f"{aid}:included_openalex_id:{new_id}",
+                "action": "rewrite_merged_openalex_id",
+                "detail_json": json.dumps(
+                    {
+                        "author_id": aid,
+                        "old_openalex_id": old_id,
+                        "new_openalex_id": new_id,
+                    },
+                    sort_keys=True,
+                ),
+            }
+        )
+        rewritten += 1
+    return rewritten
 
 
 def load_curated_dossiers(
@@ -2287,6 +2394,7 @@ def propose_author_cmd(
                 research_focus=research_focus,
                 since_year=since_year,
                 position_filter=position_filter,
+                accounts=load_accounts(),
             )
         dump_dossier(dossier, output)
     except (LabPaperError, ValueError, OSError) as exc:

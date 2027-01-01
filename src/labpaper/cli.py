@@ -11,6 +11,7 @@ import typer
 
 from labpaper import __version__ as _package_version
 from labpaper._gcs import GoogleCloudStorageBackend, SubprocessRclone
+from labpaper._http import HttpTransport
 from labpaper.authors import authors_app
 from labpaper.compactor import compact as run_compact
 from labpaper.errors import LabPaperError
@@ -19,8 +20,9 @@ from labpaper.hpc import pull_delta as run_pull_delta
 from labpaper.hpc import push_batch as run_push_batch
 from labpaper.migrate import migrate_gcs, migrate_local
 from labpaper.paths import resolve_root
-from labpaper.status import evaluate_health, read_status
+from labpaper.status import evaluate_health, maybe_alert_feishu, read_status
 from labpaper.subset import export_subset
+from labpaper.upload import ingest_upload_cmd
 
 #: Root Typer application registered by ``[project.scripts]``.
 app = typer.Typer(
@@ -28,6 +30,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(authors_app, name="authors")
+app.command("ingest-upload")(ingest_upload_cmd)
 
 
 def _read_keys(keys_file: Path | None, key: list[str] | None) -> list[str]:
@@ -123,6 +126,14 @@ def status(
         bool,
         typer.Option("--check-health", help="Exit 1 when the store is failed or stale (>36h)."),
     ] = False,
+    feishu_webhook: Annotated[
+        str | None,
+        typer.Option(
+            "--feishu-webhook",
+            envvar="LABPAPER_FEISHU_WEBHOOK",
+            help="Optional Feishu bot webhook URL for failure or staleness alerts.",
+        ),
+    ] = None,
 ) -> None:
     """Inspect ``current/status.json`` from a local store or GCS bucket."""
     try:
@@ -148,6 +159,12 @@ def status(
             f"last_run={current.last_run_at} batches={current.batches_merged}"
         )
     if check_health and not healthy:
+        if feishu_webhook:
+            try:
+                with HttpTransport() as transport:
+                    maybe_alert_feishu(current, feishu_webhook, transport)
+            except (LabPaperError, OSError) as exc:
+                typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1)
 
 

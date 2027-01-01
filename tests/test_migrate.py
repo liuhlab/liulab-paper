@@ -477,7 +477,7 @@ def test_gcs_migration_publishes_release_with_cas_and_zero_paper_writes(tmp_path
     head_raw, _ = backend.get_bytes(CURRENT_HEAD)
     assert json.loads(head_raw.decode("utf-8"))["release_id"] == "rel-gcs-001"
 
-    # Canonical release artifacts uploaded.
+    # Canonical release artifacts uploaded; job-internal attempts.parquet stays omitted in GCS.
     keys = set(backend.keys())
     for artifact in (
         "papers.parquet",
@@ -487,10 +487,10 @@ def test_gcs_migration_publishes_release_with_cas_and_zero_paper_writes(tmp_path
         "authors_t1.parquet",
         "paper_authors.parquet",
         "manifest.parquet",
-        "attempts.parquet",
         "catalog.sqlite",
     ):
         assert f"{RELEASES}/rel-gcs-001/{artifact}" in keys
+    assert f"{RELEASES}/rel-gcs-001/attempts.parquet" not in keys
 
     # ZERO puts or deletes under papers/ and all legacy objects untouched.
     paper_mutations = [

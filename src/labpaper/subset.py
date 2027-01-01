@@ -209,7 +209,7 @@ def export_subset(
         r
         for r in _read(CURATION_AUDIT)
         if str(r["target_key"]) in selected
-        or any(str(r["target_key"]).startswith(f"{k}:") for k in selected)
+        or any(str(r["target_key"]).startswith((f"{k}:", f"{k}/")) for k in selected)
     ]
 
     sub_attempts = [{**r, "account": None} for r in _read(ATTEMPTS) if str(r["paper"]) in selected]

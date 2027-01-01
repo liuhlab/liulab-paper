@@ -715,8 +715,9 @@ def migrate_gcs(
         return _build_report(rel_id, converted, mode="gcs-dry-run")
 
     remote_prefix = f"{RELEASES}/{rel_id}"
+    attempts_filename = f"{ATTEMPTS.name}.parquet"
     for artifact in sorted(local_release_dir.iterdir()):
-        if not artifact.is_file():
+        if not artifact.is_file() or artifact.name == attempts_filename:
             continue
         ctype = (
             "application/vnd.sqlite3"

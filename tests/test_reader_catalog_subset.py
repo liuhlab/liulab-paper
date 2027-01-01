@@ -111,8 +111,20 @@ def test_import_labpaper_does_not_load_pymupdf() -> None:
         [
             sys.executable,
             "-c",
-            "import sys, labpaper; "
-            "assert 'pymupdf' not in sys.modules and 'fitz' not in sys.modules",
+            (
+                "import sys, labpaper, labpaper.verify; "
+                "bad = [m for m in ('pymupdf', 'fitz', 'PIL', 'google.cloud.storage') "
+                "if m in sys.modules]; "
+                "assert not bad, f'eagerly imported: {bad}'; "
+                "expected = {'LinkFeed', 'AccessionLinkFeed', 'FakeLinkFeed', 'StoreLifecycle', "
+                "'LimsClient', 'ingest_upload', 'UploadResult', 'compact', 'CompactionResult', "
+                "'migrate_local', 'migrate_gcs', 'MigrationReport', 'propose_author', "
+                "'approve_author', 'AuthorDossier', 'StoreStatus', 'read_status', 'write_status', "
+                "'maybe_alert_feishu', 'verify_asset', 'VerificationResult', "
+                "'apply_merged_id_rewrites'}; "
+                "missing = expected - set(labpaper.__all__); "
+                "assert not missing, f'missing exports: {sorted(missing)}'"
+            ),
         ],
         check=True,
         capture_output=True,
@@ -580,6 +592,39 @@ def test_export_subset_and_cli_cuts_store_strips_secrets_and_builds_portable_rel
             "outcome": "fetched",
         }
     )
+    tables.append_audit(
+        {
+            "timestamp": "2026-04-15T10:00:00Z",
+            "actor": "alice",
+            "role": "lims",
+            "site": "lims",
+            "target_table": "files",
+            "target_key": "39637862:figure:fig1.png",
+            "action": "ingest_upload",
+        }
+    )
+    tables.append_audit(
+        {
+            "timestamp": "2026-04-15T10:01:00Z",
+            "actor": "alice",
+            "role": "curator",
+            "site": "local",
+            "target_table": "curation_notes",
+            "target_key": "39637862/tag:epigenomics",
+            "action": "add_tag",
+        }
+    )
+    tables.append_audit(
+        {
+            "timestamp": "2026-04-15T10:02:00Z",
+            "actor": "alice",
+            "role": "lims",
+            "site": "lims",
+            "target_table": "files",
+            "target_key": "10.1101/2025.01.01.888888:figure:other.png",
+            "action": "ingest_upload",
+        }
+    )
     tables.save(dt.date(2026, 4, 15), release_id="rel-src-2")
 
     target = tmp_path / "portable"
@@ -594,6 +639,11 @@ def test_export_subset_and_cli_cuts_store_strips_secrets_and_builds_portable_rel
     attempts_rows = read_table(target / RELEASES / new_rel, ATTEMPTS)
     assert len(attempts_rows) == 1
     assert attempts_rows[0]["account"] is None
+
+    from labpaper.schemas import CURATION_AUDIT
+
+    audit_keys = {r["target_key"] for r in read_table(target / RELEASES / new_rel, CURATION_AUDIT)}
+    assert audit_keys == {"39637862:figure:fig1.png", "39637862/tag:epigenomics"}
 
     with PaperReader.open(target) as reader:
         assert reader.release_id == new_rel
