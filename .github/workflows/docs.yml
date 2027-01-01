@@ -1,0 +1,75 @@
+# Publishing the site to the `gh-pages` branch.
+#
+# Hand-written on purpose: zensical has no `gh-deploy` and none is planned, so the two
+# halves are spelled out — build into `./site`, then force-push that directory to
+# `gh-pages`. See `docs/adr/0001-docs-site-on-zensical.md`.
+#
+# The pull request already builds the site (the `docs-build` step in `ci.yml`). This workflow adds
+# only the publish and a check that GitHub Pages serves it, so it runs on `main` and nowhere else.
+name: docs
+
+on:
+  push:
+    branches: [main]
+  # For re-publishing without a commit — a Pages setting changed, a deploy was lost.
+  workflow_dispatch:
+
+# The deploy force-pushes a branch of this repository. Nothing else here writes.
+permissions:
+  contents: write
+
+# NOT cancelled in flight, unlike `ci.yml`. This job replaces a published branch, and a run
+# killed between the build and the push leaves `gh-pages` holding half a site with nothing
+# queued to finish it. A superseded run is cheap; a half-written public site is not.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # A private repo skips the deploy: on a free plan, GitHub Pages serves public repos only.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          environments: docs
+          locked: true
+      # Writes `./site`. `--clean --strict` live in the task, so this and a laptop build
+      # the same way.
+      - run: pixi run docs-build
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
+          # `gh-pages` holds built output and no history anyone reads: one commit,
+          # replaced whole each deploy. This is what `mkdocs gh-deploy --force` did.
+          force_orphan: true
+
+  # The push succeeds whether or not GitHub Pages serves `gh-pages`, so the deploy alone stays
+  # green over a site that answers 404, or over Pages serving another branch. A job of its own because it uses no pixi: it reads a
+  # repo setting, which no laptop task could. A skipped deploy skips it.
+  pages:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      pages: read
+    steps:
+      - name: Fail unless GitHub Pages serves gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! served=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '"\(.build_type) \(.source.branch):\(.source.path)"' 2>&1); then
+            if [[ $served == *"HTTP 404"* ]]; then
+              echo "::error title=GitHub Pages is off::Nothing serves the site this run published. Turn Pages on, then re-run this workflow: gh api --method POST repos/$GITHUB_REPOSITORY/pages -f 'source[branch]=gh-pages' -f 'source[path]=/'"
+            else
+              echo "::error title=Could not read the Pages setting::$served"
+            fi
+            exit 1
+          fi
+          if [[ $served != "legacy gh-pages:/" ]]; then
+            echo "::error title=GitHub Pages serves another source::Pages serves $served, not the gh-pages:/ this run published. Point it there, then re-run this workflow: gh api --method PUT repos/$GITHUB_REPOSITORY/pages -f build_type=legacy -f 'source[branch]=gh-pages' -f 'source[path]=/'"
+            exit 1
+          fi
