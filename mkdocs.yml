@@ -18,6 +18,7 @@ site_description: "Shared paper, supplement, and author store for the Liu Lab."
 # rule `agent-docs-unpublished` fails the build if you do.
 nav:
   - Home: index.md
+  - Architecture: architecture.md
   - API reference: api.md
 
 # What `--strict` catches. Every row was built against the pinned zensical and watched, not

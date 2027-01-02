@@ -4,22 +4,280 @@
 .md-typeset figure.diagram,
 .md-typeset figure.diagram svg {
   width: 100%;
+  height: auto;
+  display: block;
 }
 
-/* Colour tokens, used through a class such as `.d-store { stroke: var(--d-store); }`.
-   One token per meaning, defined in both schemes. Add a diagram's own beside these.
+.md-typeset figure.diagram {
+  margin: 1.5em 0;
+}
+
+.md-typeset figure.diagram figcaption {
+  margin-top: 0.65em;
+  font-size: 0.85em;
+  color: var(--d-muted);
+  text-align: center;
+}
+
+/* Colour tokens, used through semantic classes such as `.d-box-store`.
+   One token per meaning, defined in both light and dark schemes.
    `:root` too, because a site with no `palette:` sets no scheme attribute. */
 :root,
 [data-md-color-scheme="default"] {
-  --d-text: #212529;
-  --d-fill: #f1f3f5;
-  --d-stroke: #495057;
+  --d-bg: #ffffff;
+  --d-text: #1f2328;
+  --d-muted: #57606a;
+  --d-fill: #f6f8fa;
+  --d-surface: #f8f9fb;
+  --d-stroke: #8c959f;
+  --d-line: #57606a;
   --d-accent: #0b7285;
+
+  --d-ext-fill: #edf2ff;
+  --d-ext-stroke: #3b5bdb;
+  --d-ext-panel: #f8faff;
+
+  --d-store-fill: #e3fafc;
+  --d-store-stroke: #0b7285;
+  --d-store-panel: #f3fcfd;
+
+  --d-cloud-fill: #fff4e6;
+  --d-cloud-stroke: #d9480f;
+  --d-cloud-panel: #fffaf3;
+
+  --d-consumer-fill: #ebfbee;
+  --d-consumer-stroke: #2b8a3e;
+  --d-consumer-panel: #f4fdf6;
+
+  --d-curation-fill: #f3f0ff;
+  --d-curation-stroke: #6741d9;
+  --d-curation-panel: #faf8ff;
+
+  --d-cli-fill: #fff0f6;
+  --d-cli-stroke: #c2255c;
+  --d-cli-panel: #fff7fa;
+
+  --d-warn-fill: #fff9db;
+  --d-warn-stroke: #e67700;
 }
 
 [data-md-color-scheme="slate"] {
+  --d-bg: #1e2129;
   --d-text: #e9ecef;
+  --d-muted: #adb5bd;
   --d-fill: #2c313a;
-  --d-stroke: #adb5bd;
+  --d-surface: #252932;
+  --d-stroke: #7a869a;
+  --d-line: #9aa5b4;
   --d-accent: #66d9e8;
+
+  --d-ext-fill: #1f2a44;
+  --d-ext-stroke: #748ffc;
+  --d-ext-panel: #192033;
+
+  --d-store-fill: #14323b;
+  --d-store-stroke: #3bc9db;
+  --d-store-panel: #11262d;
+
+  --d-cloud-fill: #3a2618;
+  --d-cloud-stroke: #ff922b;
+  --d-cloud-panel: #2b1d13;
+
+  --d-consumer-fill: #163322;
+  --d-consumer-stroke: #51cf66;
+  --d-consumer-panel: #12261a;
+
+  --d-curation-fill: #2c2146;
+  --d-curation-stroke: #b197fc;
+  --d-curation-panel: #221a36;
+
+  --d-cli-fill: #3d1c2e;
+  --d-cli-stroke: #f783ac;
+  --d-cli-panel: #2e1623;
+
+  --d-warn-fill: #3a2f14;
+  --d-warn-stroke: #fcc419;
+}
+
+/* Shared SVG diagram styles. */
+.md-typeset figure.diagram svg {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.d-bg {
+  fill: var(--d-bg);
+}
+
+.d-panel {
+  fill: var(--d-surface);
+  stroke: var(--d-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-dashed {
+  fill: var(--d-surface);
+  stroke: var(--d-stroke);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+}
+
+.d-panel-ext {
+  fill: var(--d-ext-panel);
+  stroke: var(--d-ext-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-store {
+  fill: var(--d-store-panel);
+  stroke: var(--d-store-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-cloud {
+  fill: var(--d-cloud-panel);
+  stroke: var(--d-cloud-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-consumer {
+  fill: var(--d-consumer-panel);
+  stroke: var(--d-consumer-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-curation {
+  fill: var(--d-curation-panel);
+  stroke: var(--d-curation-stroke);
+  stroke-width: 1.25;
+}
+
+.d-panel-cli {
+  fill: var(--d-cli-panel);
+  stroke: var(--d-cli-stroke);
+  stroke-width: 1.4;
+  stroke-dasharray: 6 4;
+}
+
+.d-box {
+  fill: var(--d-fill);
+  stroke: var(--d-stroke);
+  stroke-width: 1.4;
+}
+
+.d-box-ext {
+  fill: var(--d-ext-fill);
+  stroke: var(--d-ext-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-store {
+  fill: var(--d-store-fill);
+  stroke: var(--d-store-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-cloud {
+  fill: var(--d-cloud-fill);
+  stroke: var(--d-cloud-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-consumer {
+  fill: var(--d-consumer-fill);
+  stroke: var(--d-consumer-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-curation {
+  fill: var(--d-curation-fill);
+  stroke: var(--d-curation-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-cli {
+  fill: var(--d-cli-fill);
+  stroke: var(--d-cli-stroke);
+  stroke-width: 1.5;
+}
+
+.d-box-warn {
+  fill: var(--d-warn-fill);
+  stroke: var(--d-warn-stroke);
+  stroke-width: 1.5;
+}
+
+.d-panel-title {
+  fill: var(--d-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.d-title {
+  fill: var(--d-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.d-sub {
+  fill: var(--d-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.d-mono {
+  fill: var(--d-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.d-mono-sub {
+  fill: var(--d-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+}
+
+.d-edge-label {
+  fill: var(--d-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.d-arrow {
+  fill: none;
+  stroke: var(--d-line);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.d-arrow-dashed {
+  fill: none;
+  stroke: var(--d-line);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.d-arrow-accent {
+  fill: none;
+  stroke: var(--d-accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.d-arrowhead {
+  fill: var(--d-line);
+}
+
+.d-arrowhead-accent {
+  fill: var(--d-accent);
+}
+
+.d-divider {
+  stroke: var(--d-stroke);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
 }
