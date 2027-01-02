@@ -42,6 +42,7 @@ from labpaper.store.schemas import (
     PAPER_INFO,
     PAPER_ITEM_FILES,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     TableSpec,
@@ -125,7 +126,28 @@ def export_subset(
             ) from exc
 
     all_papers = _read(PAPERS)
+    all_rekeys = _read(PAPER_REKEYS)
+    rekey_map = {str(r["old_key"]): str(r["new_key"]) for r in all_rekeys}
     selected = resolve_paper_keys(keys, all_papers)
+
+    def _rekey_final(old_key: str) -> str:
+        cur = old_key
+        visited = {cur}
+        while cur in rekey_map:
+            nxt = rekey_map[cur]
+            if nxt in visited:
+                break
+            visited.add(nxt)
+            cur = nxt
+        return cur
+
+    sub_rekeys = [
+        r
+        for r in all_rekeys
+        if str(r["old_key"]) in selected
+        or str(r["new_key"]) in selected
+        or _rekey_final(str(r["old_key"])) in selected
+    ]
 
     sub_papers = [r for r in all_papers if str(r["paper"]) in selected]
     sub_info = [r for r in _read(PAPER_INFO) if str(r["paper"]) in selected]
@@ -191,6 +213,7 @@ def export_subset(
         CURATED_AUTHOR_LINKS.name: sub_t2_links,
         CURATION_NOTES.name: sub_notes,
         CURATION_AUDIT.name: sub_audit,
+        PAPER_REKEYS.name: sub_rekeys,
         ATTEMPTS.name: sub_attempts,
     }
 

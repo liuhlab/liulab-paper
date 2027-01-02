@@ -43,6 +43,7 @@ from labpaper.store.schemas import (
     PAPER_INFO,
     PAPER_ITEM_FILES,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     RELEASE_DATA_TABLES,
@@ -79,6 +80,7 @@ _EMPTY_CANONICAL_TABLES: tuple[TableSpec, ...] = (
     CURATED_AUTHOR_LINKS,
     CURATION_NOTES,
     CURATION_AUDIT,
+    PAPER_REKEYS,
 )
 
 

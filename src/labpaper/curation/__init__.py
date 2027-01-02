@@ -25,6 +25,7 @@ from labpaper.curation.assets import (
 from labpaper.curation.curation import (
     NON_GEO_SOURCES,
     PROMOTION_NOTE_ID,
+    STAR_NOTE_ID,
     add_manual_paper,
     add_reading_note,
     add_source,
@@ -32,6 +33,7 @@ from labpaper.curation.curation import (
     curate_demote,
     curate_note,
     curate_promote,
+    curate_star,
     curate_tag,
     demote_paper,
     emit_curation_batch,
@@ -41,6 +43,7 @@ from labpaper.curation.curation import (
     promote_paper,
     read_gcs_release_tables,
     resolve_key_in_rows,
+    star_paper,
     tag_paper,
 )
 from labpaper.curation.upload import (
@@ -86,6 +89,7 @@ __all__ = [
     "RASTER_HELD_LONG_PX",
     "RASTER_HELD_SHORT_PX",
     "RASTER_MIN_LONG_PX",
+    "STAR_NOTE_ID",
     "TAIL_RANGE_BYTES",
     "TEXT_EXTS",
     "VIDEO_EXTS",
@@ -108,6 +112,7 @@ __all__ = [
     "curate_demote",
     "curate_note",
     "curate_promote",
+    "curate_star",
     "curate_tag",
     "defer_reason",
     "demote_paper",
@@ -126,6 +131,7 @@ __all__ = [
     "record_deferred_asset",
     "render_pdf_figure_pages",
     "resolve_key_in_rows",
+    "star_paper",
     "supersede_item_files",
     "supplement_cap_bytes",
     "tag_paper",

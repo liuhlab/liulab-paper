@@ -56,6 +56,13 @@ active non-GEO source: a followed Tier-2 author, a manual lab addition, or an ex
 promotion from a bulk GEO link. Demoting a paper stops future priority work without deleting
 files already held.
 
+### Starred paper
+
+A paper marked as a lab-wide highlight for shared reading lists and quick lookup across lab
+tools. Starring is a shared curation state separate from priority status: starring does not
+change download rules, and unstarring leaves stored files and provenance untouched. Automated
+syncs cannot clear a human star mark.
+
 ### Tier-1 author
 
 A lazily populated author record derived at zero extra API cost from ingested paper bylines

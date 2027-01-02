@@ -390,7 +390,7 @@ def test_local_migration_preserves_papers_and_legacy_metadata(tmp_path: Path) ->
 
     rdir = root / RELEASES / "rel-mig-001"
     assert (rdir / "catalog.sqlite").is_file()
-    assert len(read_table(rdir, MANIFEST)) == 12
+    assert len(read_table(rdir, MANIFEST)) == 13
 
     papers = {row["paper"]: row for row in read_table(rdir, PAPERS)}
     assert set(papers) == {"39637862", "10.1101/2024.01.15.575678"}
@@ -837,7 +837,7 @@ def test_streaming_migration_handles_multi_batch_inputs_orcids_and_manifest_dige
 
     rdir = root / RELEASES / "rel-stream-001"
     manifest_rows = read_table(rdir, MANIFEST)
-    assert len(manifest_rows) == 12
+    assert len(manifest_rows) == 13
     for entry in manifest_rows:
         fpath = rdir / entry["filename"]
         assert fpath.is_file()

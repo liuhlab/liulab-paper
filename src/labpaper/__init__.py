@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         approve_author,
         propose_author,
     )
+    from labpaper.curation.curation import STAR_NOTE_ID, curate_star, star_paper
     from labpaper.curation.upload import UploadResult, ingest_upload
     from labpaper.curation.verify import VerificationResult, verify_asset
     from labpaper.errors import (
@@ -117,6 +118,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "RcloneError": ("labpaper.errors", "RcloneError"),
     "RcloneRunner": ("labpaper.sync.gcs", "RcloneRunner"),
     "ReleaseHead": ("labpaper.store.release", "ReleaseHead"),
+    "STAR_NOTE_ID": ("labpaper.curation.curation", "STAR_NOTE_ID"),
     "StoreCorruptError": ("labpaper.errors", "StoreCorruptError"),
     "StoreLifecycle": ("labpaper.acquire.lifecycle", "StoreLifecycle"),
     "StoreLock": ("labpaper.store.lock", "StoreLock"),
@@ -134,6 +136,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "build_catalog": ("labpaper.store.catalog", "build_catalog"),
     "build_tiny_store": ("labpaper.store.tiny", "build_tiny_store"),
     "compact": ("labpaper.sync.compactor", "compact"),
+    "curate_star": ("labpaper.curation.curation", "curate_star"),
     "current_head": ("labpaper.store.release", "current_head"),
     "current_release_id": ("labpaper.store.release", "current_release_id"),
     "export_subset": ("labpaper.read.subset", "export_subset"),
@@ -160,6 +163,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "read_status": ("labpaper.sync.status", "read_status"),
     "resolve_root": ("labpaper.store.layout", "resolve_root"),
     "safe_name": ("labpaper.keys", "safe_name"),
+    "star_paper": ("labpaper.curation.curation", "star_paper"),
     "store_lock": ("labpaper.store.lock", "store_lock"),
     "stored_name": ("labpaper.keys", "stored_name"),
     "verify_asset": ("labpaper.curation.verify", "verify_asset"),
@@ -167,6 +171,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
+    "STAR_NOTE_ID",
     "AccessionLinkFeed",
     "AuthorDossier",
     "AuthorEntry",
@@ -218,6 +223,7 @@ __all__ = [
     "build_catalog",
     "build_tiny_store",
     "compact",
+    "curate_star",
     "current_head",
     "current_release_id",
     "export_subset",
@@ -244,6 +250,7 @@ __all__ = [
     "read_status",
     "resolve_root",
     "safe_name",
+    "star_paper",
     "store_lock",
     "stored_name",
     "verify_asset",

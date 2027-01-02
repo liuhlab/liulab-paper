@@ -38,6 +38,9 @@ from labpaper.sync.inbox import DeltaOp, upload_inbox_batch, write_local_batch
 #: Canonical ``note_id`` used in ``curation_notes`` for a paper's promotion flag.
 PROMOTION_NOTE_ID = "priority_promoted"
 
+#: Canonical ``note_id`` used in ``curation_notes`` for a paper's shared star state.
+STAR_NOTE_ID = "star"
+
 
 def new_curation_batch_id(prefix: str = "curate") -> str:
     """Generate a unique UTC timestamped inbox batch identifier."""
@@ -163,6 +166,26 @@ def _build_tag_note(
         "deleted": bool(remove),
     }
     action = f"{'remove' if remove else 'add'}_{kind}"
+    return row, action
+
+
+def _build_star_note(
+    key: str,
+    *,
+    starred: bool,
+    actor: str,
+    ts: str,
+) -> tuple[dict[str, Any], str]:
+    row: dict[str, Any] = {
+        "paper": key,
+        "note_id": STAR_NOTE_ID,
+        "kind": "star",
+        "value": STAR_NOTE_ID,
+        "author": actor,
+        "updated_at": ts,
+        "deleted": not bool(starred),
+    }
+    action = "star" if starred else "unstar"
     return row, action
 
 
@@ -617,6 +640,45 @@ def tag_paper(
         )
     )
     return next(n for n in tables.curation_notes if n["paper"] == key and n["note_id"] == note_id)
+
+
+def star_paper(
+    tables: PaperTables,
+    paper: str,
+    *,
+    starred: bool = True,
+    actor: str = "curator",
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Star or unstar an existing paper via canonical ``curation_notes`` (``kind='star'``).
+
+    Raises
+    ------
+    KeyError
+        If ``paper`` is not present in ``tables.papers``.
+    ValueError
+        If ``actor`` is empty.
+    """
+    clean_actor = _clean_actor(actor)
+    key = _resolve_existing_or_canonical(tables, paper)
+    if key not in tables.papers:
+        raise KeyError(f"paper {key!r} does not exist")
+    ts = now or utc_stamp()
+    note_row, action = _build_star_note(key, starred=starred, actor=clean_actor, ts=ts)
+    tables.put_curation_note(note_row)
+    tables.append_audit(
+        _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{STAR_NOTE_ID}",
+            action=action,
+            detail={"starred": bool(starred)},
+        )
+    )
+    return next(
+        n for n in tables.curation_notes if n["paper"] == key and n["note_id"] == STAR_NOTE_ID
+    )
 
 
 def add_reading_note(
@@ -1284,6 +1346,82 @@ def curate_tag(
         "note_id": note_row["note_id"],
         "paper_key": key,
         "value": note_row["value"],
+    }
+
+
+def curate_star(
+    tables: PaperTables | None,
+    paper: str,
+    *,
+    starred: bool = True,
+    actor: str = "curator",
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode shared star/unstar update across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    ts = now or utc_stamp()
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+
+    if tables is not None:
+        note_row = star_paper(
+            tables,
+            paper,
+            starred=starred,
+            actor=clean_actor,
+            now=ts,
+        )
+        key = str(note_row["paper"])
+        audit_row = tables.curation_audit[-1]
+    else:
+        key, _ = _resolve_existing_gcs_paper(paper, gcs_backend)
+        note_row, action = _build_star_note(key, starred=starred, actor=clean_actor, ts=ts)
+        audit_row = _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{STAR_NOTE_ID}",
+            action=action,
+            detail={"starred": bool(starred)},
+        )
+
+    ops: list[DeltaOp] = []
+    if emit_batch:
+        assert resolved_batch_id is not None
+        ops.extend(
+            [
+                _upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor),
+                _audit_delta_op(
+                    audit_row,
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                ),
+            ]
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "deleted": not bool(starred),
+        "kind": "star",
+        "note_id": STAR_NOTE_ID,
+        "paper_key": key,
+        "starred": bool(starred),
     }
 
 
