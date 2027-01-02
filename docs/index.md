@@ -28,7 +28,9 @@ Print the installed version from a shell:
 pixi run labpaper version
 ```
 
-The [API reference](api.md) has the full list, built from the docstrings in `src/`.
+Read [Architecture](architecture.md) for diagrams of the information flow, local and cloud
+file layout, daily and weekly routines, and package layout. The [API reference](api.md) has
+the full list of public symbols, built from the docstrings in `src/`.
 
 ## Check your work
 
@@ -53,7 +55,7 @@ pixi run docs-build
 | --- | --- |
 | `src/labpaper/` | the package |
 | `tests/` | the tests |
-| `docs/` | this site |
+| `docs/` | this site (`architecture.md`, `api.md`, and inline SVG `diagrams/`) |
 | `scripts/check.sh` | the gate every commit has to pass |
 | `GLOSSARY.md` | the glossary: the words this repo uses |
 

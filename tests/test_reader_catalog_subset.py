@@ -33,13 +33,13 @@ from labpaper import (
     open_paper_store,
     pdf_sections,
 )
-from labpaper.catalog import open_catalog_connection
 from labpaper.cli import app
 from labpaper.errors import LabPaperError
-from labpaper.paths import CURRENT_HEAD, MARKER, RELEASES, ROOT_ENV, init_store
-from labpaper.schemas import ATTEMPTS, FILES, read_table, write_table
-from labpaper.tables import PaperTables
-from labpaper.tiny import TinyFile, TinyPaper, build_tiny_store
+from labpaper.store.catalog import open_catalog_connection
+from labpaper.store.layout import CURRENT_HEAD, MARKER, RELEASES, ROOT_ENV, init_store
+from labpaper.store.schemas import ATTEMPTS, FILES, read_table, write_table
+from labpaper.store.tables import PaperTables
+from labpaper.store.tiny import TinyFile, TinyPaper, build_tiny_store
 
 
 def _make_pdf_bytes(pages: list[str]) -> bytes:
@@ -112,7 +112,7 @@ def test_import_labpaper_does_not_load_pymupdf() -> None:
             sys.executable,
             "-c",
             (
-                "import sys, labpaper, labpaper.verify; "
+                "import sys, labpaper, labpaper.curation.verify; "
                 "bad = [m for m in ('pymupdf', 'fitz', 'PIL', 'google.cloud.storage') "
                 "if m in sys.modules]; "
                 "assert not bad, f'eagerly imported: {bad}'; "
@@ -640,7 +640,7 @@ def test_export_subset_and_cli_cuts_store_strips_secrets_and_builds_portable_rel
     assert len(attempts_rows) == 1
     assert attempts_rows[0]["account"] is None
 
-    from labpaper.schemas import CURATION_AUDIT
+    from labpaper.store.schemas import CURATION_AUDIT
 
     audit_keys = {r["target_key"] for r in read_table(target / RELEASES / new_rel, CURATION_AUDIT)}
     assert audit_keys == {"39637862:figure:fig1.png", "39637862/tag:epigenomics"}
@@ -721,8 +721,8 @@ def test_build_catalog_streams_multi_row_group_tables_and_deduplicates_fts_autho
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    import labpaper.catalog as catalog_mod
-    from labpaper.schemas import PAPER_AUTHORS, PAPER_INFO, PAPERS, whole_row
+    import labpaper.store.catalog as catalog_mod
+    from labpaper.store.schemas import PAPER_AUTHORS, PAPER_INFO, PAPERS, whole_row
 
     rdir = tmp_path / "rel-stream-01"
     rdir.mkdir()

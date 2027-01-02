@@ -37,3 +37,31 @@ class UploadRejectedError(LabPaperError):
     def __init__(self, message: str, *, reason: str = "") -> None:
         super().__init__(message)
         self.reason = reason
+
+
+class GcsError(LabPaperError):
+    """Base error for GCS control-plane and ``rclone`` data-plane failures."""
+
+
+class PreconditionFailedError(GcsError):
+    """GCS rejected a conditional write (HTTP 412 ``ifGenerationMatch`` mismatch)."""
+
+
+class NotModifiedError(GcsError):
+    """GCS object matched ``ifGenerationNotMatch`` (HTTP 304 Not Modified)."""
+
+
+class DeleteGuardError(GcsError):
+    """Compaction or sync refused to delete more paper files than the 5% (min 1) guard allows."""
+
+
+class RcloneError(GcsError):
+    """An ``rclone`` invocation failed or attempted a forbidden verb or traversal."""
+
+
+class PdfDependencyError(LabPaperError, ImportError):
+    """Raised when PDF text extraction or verification runs without the optional ``[pdf]`` extra."""
+
+
+class MigrationError(LabPaperError):
+    """Raised when legacy store validation fails or migration refuses to overwrite state."""

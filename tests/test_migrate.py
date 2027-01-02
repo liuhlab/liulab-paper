@@ -16,12 +16,11 @@ import zstandard
 from typer.testing import CliRunner
 
 from _fake_gcs import FakeGcsBackend
-from labpaper._gcs import PreconditionFailedError
 from labpaper.cli import app
-from labpaper.migrate import MigrationError, MigrationReport, migrate_gcs, migrate_local
-from labpaper.paths import CURRENT_HEAD, MARKER, RELEASES
-from labpaper.reader import PaperReader
-from labpaper.schemas import (
+from labpaper.errors import PreconditionFailedError
+from labpaper.read.reader import PaperReader
+from labpaper.store.layout import CURRENT_HEAD, MARKER, RELEASES
+from labpaper.store.schemas import (
     ATTEMPTS,
     AUTHORS_T1,
     FILES,
@@ -32,6 +31,7 @@ from labpaper.schemas import (
     PAPERS,
     read_table,
 )
+from labpaper.sync.migrate import MigrationError, MigrationReport, migrate_gcs, migrate_local
 
 # Exact legacy liulab-data Parquet schemas (17-col papers, 10-col paper_info,
 # 13-col files, 6-col attempts, 4-col .copied-files.parquet).
@@ -679,8 +679,8 @@ def test_cli_migrate_from_labdata_readable_by_paper_reader_and_authors_mounted(
 def test_streaming_migration_handles_multi_batch_inputs_orcids_and_manifest_digests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import labpaper.migrate as migrate_mod
-    from labpaper.schemas import file_sha256
+    import labpaper.sync.migrate as migrate_mod
+    from labpaper.store.schemas import file_sha256
 
     root = tmp_path / "stream-legacy"
     root.mkdir(parents=True)

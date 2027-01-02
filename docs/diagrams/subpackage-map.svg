@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" role="img" aria-labelledby="title-pkg desc-pkg">
+  <title id="title-pkg">Codebase subpackage map</title>
+  <desc id="desc-pkg">Architecture of the labpaper Python package: lazy top-level exports, seven domain subpackages (cli, read, acquire, curation, authors, sync, store), and three root modules (errors, keys, links), highlighting the lean read-only path and strict CLI isolation.</desc>
+  <defs>
+    <marker id="arrow-pkg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-pkg-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Top row: Lazy root facade + isolated CLI subpackage -->
+  <rect x="14" y="14" width="494" height="72" rx="8" class="d-box-store"/>
+  <text x="32" y="38" class="d-panel-title">labpaper/__init__.py (lazy top-level exports)</text>
+  <text x="32" y="57" class="d-sub">Resolves public symbols on demand via __getattr__ so import labpaper</text>
+  <text x="32" y="73" class="d-sub">never pulls typer, google-cloud-storage, or optional [pdf] dependencies.</text>
+
+  <rect x="526" y="14" width="440" height="72" rx="8" class="d-panel-cli"/>
+  <text x="544" y="36" class="d-panel-title">cli/ (isolated; only subpackage using typer)</text>
+  <text x="544" y="55" class="d-mono-sub">common  read  sync  upload  curate  authors  schedule</text>
+  <text x="544" y="73" class="d-sub">Shared GCS flags: --bucket, --prefix, --credentials, --project</text>
+
+  <!-- Middle-left highlighted lane: Lean read-only path -->
+  <rect x="14" y="110" width="222" height="226" rx="10" class="d-panel-consumer"/>
+  <text x="30" y="133" class="d-panel-title">Lean read-only path</text>
+  <text x="30" y="150" class="d-sub">seqforge, LIMS, align-rna</text>
+
+  <rect x="28" y="164" width="194" height="114" rx="7" class="d-box-consumer"/>
+  <text x="125" y="185" text-anchor="middle" class="d-panel-title">read/</text>
+  <text x="125" y="205" text-anchor="middle" class="d-mono-sub">reader.py</text>
+  <text x="125" y="222" text-anchor="middle" class="d-mono-sub">text.py (lazy pymupdf)</text>
+  <text x="125" y="239" text-anchor="middle" class="d-mono-sub">subset.py</text>
+  <text x="125" y="261" text-anchor="middle" class="d-sub">Zero typer, zero GCS</text>
+
+  <text x="125" y="302" text-anchor="middle" class="d-sub">Depends only on</text>
+  <text x="125" y="319" text-anchor="middle" class="d-mono-sub">store/ + keys + errors</text>
+
+  <!-- Middle-right: Domain workflow subpackages -->
+  <rect x="254" y="110" width="712" height="226" rx="10" class="d-panel"/>
+  <text x="272" y="133" class="d-panel-title">Domain workflow &amp; cloud sync subpackages</text>
+
+  <!-- acquire/ -->
+  <rect x="270" y="148" width="166" height="174" rx="7" class="d-box-ext"/>
+  <text x="353" y="169" text-anchor="middle" class="d-panel-title">acquire/</text>
+  <text x="353" y="188" text-anchor="middle" class="d-mono-sub">http (PacedClient)</text>
+  <text x="353" y="204" text-anchor="middle" class="d-mono-sub">pubmed  openalex</text>
+  <text x="353" y="220" text-anchor="middle" class="d-mono-sub">ladder  pmc  daily</text>
+  <text x="353" y="236" text-anchor="middle" class="d-mono-sub">publishers</text>
+  <text x="353" y="252" text-anchor="middle" class="d-mono-sub">repositories</text>
+  <text x="353" y="268" text-anchor="middle" class="d-mono-sub">orchestrate</text>
+  <text x="353" y="284" text-anchor="middle" class="d-mono-sub">lifecycle</text>
+  <text x="353" y="308" text-anchor="middle" class="d-sub">All HTTP via PacedClient</text>
+
+  <!-- curation/ -->
+  <rect x="448" y="148" width="156" height="174" rx="7" class="d-box-curation"/>
+  <text x="526" y="169" text-anchor="middle" class="d-panel-title">curation/</text>
+  <text x="526" y="190" text-anchor="middle" class="d-mono-sub">curation.py</text>
+  <text x="526" y="208" text-anchor="middle" class="d-mono-sub">verify.py</text>
+  <text x="526" y="226" text-anchor="middle" class="d-mono-sub">assets.py</text>
+  <text x="526" y="244" text-anchor="middle" class="d-mono-sub">upload.py</text>
+  <text x="526" y="272" text-anchor="middle" class="d-sub">Deferred cap policy,</text>
+  <text x="526" y="288" text-anchor="middle" class="d-sub">bundle expand, 300-DPI,</text>
+  <text x="526" y="304" text-anchor="middle" class="d-sub">lazy [pdf] checks</text>
+
+  <!-- authors/ -->
+  <rect x="616" y="148" width="156" height="174" rx="7" class="d-box-curation"/>
+  <text x="694" y="169" text-anchor="middle" class="d-panel-title">authors/</text>
+  <text x="694" y="190" text-anchor="middle" class="d-mono-sub">tier1.py</text>
+  <text x="694" y="208" text-anchor="middle" class="d-mono-sub">guard.py (pure)</text>
+  <text x="694" y="226" text-anchor="middle" class="d-mono-sub">monitor.py</text>
+  <text x="694" y="244" text-anchor="middle" class="d-mono-sub">onboard.py</text>
+  <text x="694" y="272" text-anchor="middle" class="d-sub">Zero-I/O homonym</text>
+  <text x="694" y="288" text-anchor="middle" class="d-sub">guard; OpenAlexClient</text>
+  <text x="694" y="304" text-anchor="middle" class="d-sub">for daily/weekly sync</text>
+
+  <!-- sync/ -->
+  <rect x="784" y="148" width="168" height="174" rx="7" class="d-box-cloud"/>
+  <text x="868" y="169" text-anchor="middle" class="d-panel-title">sync/</text>
+  <text x="868" y="188" text-anchor="middle" class="d-mono-sub">gcs.py  inbox.py</text>
+  <text x="868" y="206" text-anchor="middle" class="d-mono-sub">compactor.py</text>
+  <text x="868" y="224" text-anchor="middle" class="d-mono-sub">hpc.py  lims.py</text>
+  <text x="868" y="242" text-anchor="middle" class="d-mono-sub">status.py</text>
+  <text x="868" y="260" text-anchor="middle" class="d-mono-sub">migrate.py</text>
+  <text x="868" y="288" text-anchor="middle" class="d-sub">Streaming GcsBackend,</text>
+  <text x="868" y="304" text-anchor="middle" class="d-sub">CAS inbox &amp; LimsClient</text>
+
+  <!-- Foundation layer: store/ -->
+  <rect x="14" y="362" width="952" height="72" rx="8" class="d-box-store"/>
+  <text x="32" y="385" class="d-panel-title">store/  (canonical store foundation)</text>
+  <text x="32" y="405" class="d-mono-sub">layout.py    lock.py    schemas.py    release.py    tables.py    catalog.py    tiny.py</text>
+  <text x="32" y="423" class="d-sub">Owns path confinement, zstd codecs, 14 Arrow schemas, ReleaseHead, DOI-alias index, priority flag rule, PaperTables, and SQLite FTS5 catalog</text>
+
+  <!-- Bottom layer: Three root primitives -->
+  <rect x="14" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="167" y="476" text-anchor="middle" class="d-panel-title">errors.py</text>
+  <text x="167" y="495" text-anchor="middle" class="d-sub">LabPaperError &amp; all public subclasses</text>
+  <text x="167" y="512" text-anchor="middle" class="d-sub">(GCS, Rclone, delete guard, PDF, migration)</text>
+
+  <rect x="337" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="490" y="476" text-anchor="middle" class="d-panel-title">keys.py</text>
+  <text x="490" y="495" text-anchor="middle" class="d-sub">paper_key, norm_doi, normalize_orcid,</text>
+  <text x="490" y="512" text-anchor="middle" class="d-sub">new_local_key, paper_dir, stored_name</text>
+
+  <rect x="660" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="813" y="476" text-anchor="middle" class="d-panel-title">links.py</text>
+  <text x="813" y="495" text-anchor="middle" class="d-sub">LinkFeed, AccessionLinkFeed, FileLinkFeed</text>
+  <text x="813" y="512" text-anchor="middle" class="d-sub">Used by acquire/ and cli/ (never imports labdata)</text>
+
+  <!-- Dependency arrows -->
+  <!-- cli -> domains & read (routed cleanly in the gap between y=86 and y=110) -->
+  <path d="M 746 86 L 746 110" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 580 86 L 580 98 L 125 98 L 125 110" class="d-arrow-dashed" marker-end="url(#arrow-pkg)"/>
+  <!-- read -> store -->
+  <path d="M 125 336 L 125 362" class="d-arrow-accent" marker-end="url(#arrow-pkg-accent)"/>
+  <!-- workflow subpackages -> store -->
+  <path d="M 353 336 L 353 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 526 336 L 526 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 694 336 L 694 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 868 336 L 868 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <!-- store -> errors & keys -->
+  <path d="M 240 434 L 240 454" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 490 434 L 490 454" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <!-- keys -> errors -->
+  <path d="M 337 490 L 320 490" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+</svg>

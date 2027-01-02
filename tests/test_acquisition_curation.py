@@ -3,73 +3,43 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
-from labpaper.paths import init_store
-from labpaper.tables import PaperTables
-
-
-class _FakeResponse:
-    """In-memory HTTP response implementing ``labpaper._http.Response``."""
-
-    def __init__(
-        self,
-        body: bytes | str = b"",
-        *,
-        status: int = 200,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self.status = status
-        self._body = body.encode() if isinstance(body, str) else body
-        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self._pos = 0
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        return self._headers.get(name.lower(), default)
-
-    def read(self, amt: int | None = None) -> bytes:
-        if amt is None:
-            chunk = self._body[self._pos :]
-            self._pos = len(self._body)
-            return chunk
-        chunk = self._body[self._pos : self._pos + amt]
-        self._pos += len(chunk)
-        return chunk
+from _fake_http import FakeResponse, FakeTransport
+from labpaper.store.layout import init_store
+from labpaper.store.tables import PaperTables
 
 
-class _FakeTransport:
-    """Programmable in-memory ``labpaper._http.Transport`` recording calls."""
+def _make_minimal_pdf() -> bytes:
+    """Build a minimal spec-compliant 1-page PDF-1.4 container in memory."""
+    body_objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in body_objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
 
-    def __init__(self, handler: Any) -> None:
-        self._handler = handler
-        self.calls: list[dict[str, Any]] = []
 
-    @contextmanager
-    def open(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
-    ) -> Iterator[_FakeResponse]:
-        call = {
-            "method": method,
-            "url": url,
-            "body": body,
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        yield self._handler(method, url, body, call["headers"])
+_MINIMAL_PDF = _make_minimal_pdf()
 
 
 def test_ladder_transitions_settle_and_human_upload_protection(tmp_path: Path) -> None:
-    from labpaper.ladder import (
+    from labpaper.acquire.ladder import (
         EMBARGO_DAYS,
         ERROR_TRIES,
         FREE,
@@ -300,8 +270,8 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
     import hashlib
     import urllib.parse
 
-    from labpaper._http import RateLimiter
-    from labpaper.pmc import parse_jats_assets, sync_pmc_paper
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.pmc import parse_jats_assets, sync_pmc_paper
 
     assets = parse_jats_assets(_JATS_NO_PROLOG)
     by_id = {a.item_id: a for a in assets}
@@ -329,24 +299,22 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
         "PMC9001.2/standalone_data.tsv": b"col1\tcol2\na\tb\n",
     }
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         assert "oa.fcgi" not in url
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
             prefix = qs["prefix"][0]
             matched = [(k, v) for k, v in s3_objects.items() if k.startswith(prefix)]
-            return _FakeResponse(_s3_list_xml(prefix, matched))
+            return FakeResponse(_s3_list_xml(prefix, matched))
         key = parsed.path.lstrip("/")
         if key not in s3_objects:
-            return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"Not Found", status=404)
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, 1, sleep=lambda _: None)
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_store")
@@ -373,16 +341,34 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
     assert all("oa.fcgi" not in c["url"] for c in transport.calls)
 
 
+def test_jats_doctype_with_internal_dtd_subset_parses_identically() -> None:
+    from labpaper.acquire.pmc import parse_jats_assets
+    from labpaper.curation.verify import verify_asset
+    from labpaper.read.text import jats_sections
+
+    xml_with_dtd = (
+        b'<!DOCTYPE article PUBLIC "-//NLM//DTD JATS//EN" "JATS-archivearticle1.dtd" '
+        b'[<!ENTITY nbsp "&#160;"><!ENTITY bull "&#8226;">]>\n'
+        b'<article xmlns:xlink="http://www.w3.org/1999/xlink">'
+        b"<body><sec><title>Intro</title><p>Body text.</p>"
+        b'<fig id="F1"><label>Figure 1</label><graphic xlink:href="f1.jpg"/></fig>'
+        b"</sec></body></article>"
+    )
+    assert verify_asset(xml_with_dtd, "paper.xml", "xml").state == "held"
+    assert [a.item_id for a in parse_jats_assets(xml_with_dtd)] == ["F1"]
+    assert jats_sections(xml_with_dtd) == [("Intro", "Body text. Figure 1")]
+
+
 def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload(
     tmp_path: Path,
 ) -> None:
     import hashlib
     import urllib.parse
 
-    from labpaper._http import RateLimiter
-    from labpaper.pmc import sync_pmc_paper
-    from labpaper.schemas import FILES, read_table
-    from labpaper.tables import release_dir
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.pmc import sync_pmc_paper
+    from labpaper.store.release import release_dir
+    from labpaper.store.schemas import FILES, read_table
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "replace_store")
@@ -416,17 +402,15 @@ def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload
     xml_bytes = b"<article><body><p>Full text</p></body></article>"
     s3_objects = {"PMC9002.1/PMC9002.xml": xml_bytes}
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9002.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9002.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     # Track release snapshots written during sync_pmc_paper.
     saved_releases: list[str] = []
@@ -443,7 +427,7 @@ def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload
         tables,
         "39000002",
         "PMC9002",
-        _FakeTransport(handler),
+        FakeTransport(handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         today,
     )
@@ -472,8 +456,8 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
     import hashlib
     import urllib.parse
 
-    from labpaper._http import RateLimiter
-    from labpaper.pmc import pmc_sync
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.pmc import pmc_sync
 
     jats = b"""<article xmlns:xlink="http://www.w3.org/1999/xlink">
       <body>
@@ -500,14 +484,12 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
     }
     small_attempts = 0
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         nonlocal small_attempts
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9003.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9003.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
@@ -515,15 +497,15 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
         if key.endswith("small.csv"):
             small_attempts += 1
             if small_attempts == 1:
-                return _FakeResponse(b"CORRUPTED", headers={"ETag": f'"{etag}"'})
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+                return FakeResponse(b"CORRUPTED", headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_multi")
     tables = PaperTables.load(root, today)
     tables.add_paper({"paper": "39000003", "pmcid": "PMC9003", "published": dt.date(2024, 1, 1)})
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     results = pmc_sync(
         tables,
         transport,
@@ -557,8 +539,8 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
 
     from PIL import Image
 
-    from labpaper._http import RateLimiter
-    from labpaper.pmc import sync_pmc_paper
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.pmc import sync_pmc_paper
 
     low_buf = io.BytesIO()
     Image.new("RGB", (900, 600), color=(90, 90, 90)).save(low_buf, format="JPEG")
@@ -591,16 +573,16 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
 
     def handler(
         method: str, url: str, _body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9004.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9004.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
         if method == "HEAD":
-            return _FakeResponse(
+            return FakeResponse(
                 b"",
                 status=200,
                 headers={
@@ -611,12 +593,12 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
         if range_hdr := (headers.get("Range") or headers.get("range")):
             start_s, end_s = range_hdr.removeprefix("bytes=").split("-", 1)
             start, end = int(start_s), int(end_s)
-            return _FakeResponse(
+            return FakeResponse(
                 payload[start : end + 1],
                 status=206,
                 headers={"Content-Range": f"bytes {start}-{end}/{len(payload)}"},
             )
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_verify")
@@ -630,7 +612,7 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
         }
     )
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     res = sync_pmc_paper(
         tables,
         "39000004",
@@ -666,8 +648,8 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
     import stat
     import urllib.parse
 
-    from labpaper._http import RateLimiter
-    from labpaper.openalex import Account, OpenAlexClient, load_accounts, save_accounts
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.openalex import Account, OpenAlexClient, load_accounts, save_accounts
 
     secret = "sk-super-secret-token-999"
     cfg = tmp_path / "openalex.toml"
@@ -690,9 +672,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
 
     calls = 0
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         nonlocal calls
         calls += 1
         # API key must travel in Bearer header, never in URL.
@@ -703,14 +683,14 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
         assert qs.get("mailto") == ["bob@lab.org"]
 
         if calls == 1:
-            return _FakeResponse(
+            return FakeResponse(
                 b"rate limited",
                 status=429,
                 headers={"X-RateLimit-Reset": "4"},
             )
         if parsed.path == "/works/W7225916243":
             assert qs.get("select") == ["authorships"]
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "authorships": [
@@ -739,7 +719,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
                     }
                 )
             )
-        return _FakeResponse(
+        return FakeResponse(
             json.dumps(
                 {
                     "results": [
@@ -768,7 +748,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
     sleeps: list[float] = []
     limiter = RateLimiter(6.0, 1, sleep=lambda _: None)
     client = OpenAlexClient(
-        _FakeTransport(handler),
+        FakeTransport(handler),
         limiter,
         accounts=from_env,
         sleep=sleeps.append,
@@ -801,20 +781,18 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
     import json
     import urllib.parse
 
-    from labpaper._http import RateLimiter
-    from labpaper.openalex import Account, OpenAlexClient
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.openalex import Account, OpenAlexClient
 
     seen_paths: list[str] = []
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         seen_paths.append(parsed.path)
         qs = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/works":
             assert "license" not in qs.get("select", [""])[0]
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "meta": {"merged_ids": [{"old_id": "W111", "new_id": "W222"}]},
@@ -835,9 +813,9 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
                 )
             )
         if parsed.path == "/works/pmid:1002":
-            return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"Not Found", status=404)
         if parsed.path.startswith("/works/doi:"):
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "id": "https://openalex.org/W333",
@@ -855,14 +833,14 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
             )
         if parsed.netloc == "content.openalex.org":
             assert headers.get("Authorization") == "Bearer secret-k"
-            return _FakeResponse(
+            return FakeResponse(
                 b"%PDF-1.7 body", status=200, headers={"Content-Type": "application/pdf"}
             )
-        return _FakeResponse(b"Not Found", status=404)
+        return FakeResponse(b"Not Found", status=404)
 
     acc = Account(key="secret-k", email="ops@lab.org")
     client = OpenAlexClient(
-        _FakeTransport(handler),
+        FakeTransport(handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         accounts=[acc],
         sleep=lambda _: None,
@@ -1079,10 +1057,10 @@ def test_non_destructive_demotion_closes_lost_items_and_preserves_files(tmp_path
 def test_daily_single_priority_ordered_queue_and_host_fallback(tmp_path: Path) -> None:
     import urllib.parse
 
-    from labpaper._http import RateLimiter
+    from labpaper.acquire.daily import build_daily_queue, daily_pass
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.openalex import Account, OpenAlexClient
     from labpaper.curation import add_source
-    from labpaper.daily import build_daily_queue, daily_pass
-    from labpaper.openalex import Account, OpenAlexClient
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "daily_store")
@@ -1150,18 +1128,16 @@ def test_daily_single_priority_ordered_queue_and_host_fallback(tmp_path: Path) -
     oa_order: list[str] = []
     secret_key = "sk-daily-secret-xyz"
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         if parsed.netloc == "content.openalex.org":
             oa_order.append(parsed.path.rsplit("/", 1)[-1])
-            return _FakeResponse(b"%PDF-1.7 openalex pdf")
+            return FakeResponse(_MINIMAL_PDF)
         if parsed.netloc == "publisher.example.org":
-            return _FakeResponse(b"%PDF-1.7 host pdf")
-        return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(_MINIMAL_PDF)
+        return FakeResponse(b"Not Found", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     acc = Account(key=secret_key, email="daily@lab.org")
     oa_client = OpenAlexClient(
         transport,
@@ -1196,11 +1172,11 @@ def test_daily_single_priority_ordered_queue_and_host_fallback(tmp_path: Path) -
 def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Path) -> None:
     import urllib.parse
 
-    from labpaper._http import RateLimiter
+    from labpaper.acquire.daily import daily_pass
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.openalex import Account, OpenAlexClient
     from labpaper.curation import add_source
-    from labpaper.daily import daily_pass
-    from labpaper.openalex import Account, OpenAlexClient
-    from labpaper.paths import JOURNAL
+    from labpaper.store.layout import JOURNAL
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "crash_store")
@@ -1225,16 +1201,16 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
 
     def crash_handler(
         method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         work_pdf = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
         if len(fetched_before_crash) == 2:
             raise KeyboardInterrupt("simulated crash mid-pass")
         fetched_before_crash.append(work_pdf)
-        return _FakeResponse(b"%PDF-1.7 pre-crash")
+        return FakeResponse(_MINIMAL_PDF)
 
     acc = Account(key="sk-no-leak", email="quota@lab.org")
     oa_crash = OpenAlexClient(
-        _FakeTransport(crash_handler),
+        FakeTransport(crash_handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         accounts=[acc],
         sleep=lambda _: None,
@@ -1245,7 +1221,7 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
         daily_pass(
             crashed_tables,
             oa_crash,
-            _FakeTransport(crash_handler),
+            FakeTransport(crash_handler),
             RateLimiter(1000.0, 1, sleep=lambda _: None),
             today,
             quota_per_account=3,
@@ -1262,12 +1238,12 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
 
     def resume_handler(
         method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         work_pdf = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
         fetched_after_recovery.append(work_pdf)
-        return _FakeResponse(b"%PDF-1.7 post-recovery")
+        return FakeResponse(_MINIMAL_PDF)
 
-    resume_transport = _FakeTransport(resume_handler)
+    resume_transport = FakeTransport(resume_handler)
     oa_resume = OpenAlexClient(
         resume_transport,
         RateLimiter(1000.0, 1, sleep=lambda _: None),
@@ -1299,14 +1275,13 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
 
     import pytest
 
-    from labpaper._http import HttpTransport, RateLimiter
+    from labpaper.acquire.http import HttpTransport, RateLimiter
+    from labpaper.acquire.lifecycle import StoreLifecycle
+    from labpaper.acquire.openalex import Account
     from labpaper.curation import promote_paper
     from labpaper.errors import LockError
-    from labpaper.lifecycle import StoreLifecycle
     from labpaper.links import FakeLinkFeed
-    from labpaper.lock import store_lock
-    from labpaper.openalex import Account
-    from labpaper.paths import LOCK
+    from labpaper.store.lock import store_lock
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "lifecycle_store")
@@ -1322,20 +1297,18 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
     s3_xml = b"<article><body><p>Synced</p></body></article>"
     s3_etag = hashlib.md5(s3_xml, usedforsecurity=False).hexdigest()
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC7001.", [("PMC7001.1/PMC7001.xml", s3_xml)]))
+            return FakeResponse(_s3_list_xml("PMC7001.", [("PMC7001.1/PMC7001.xml", s3_xml)]))
         if parsed.netloc == "pmc-oa-opendata.s3.amazonaws.com":
-            return _FakeResponse(s3_xml, headers={"ETag": f'"{s3_etag}"'})
+            return FakeResponse(s3_xml, headers={"ETag": f'"{s3_etag}"'})
         if parsed.netloc == "content.openalex.org":
-            return _FakeResponse(b"%PDF-1.7 lifecycle")
-        return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(_MINIMAL_PDF)
+        return FakeResponse(b"Not Found", status=404)
 
-    shared_transport = _FakeTransport(handler)
+    shared_transport = FakeTransport(handler)
     feed = FakeLinkFeed(
         papers={
             "39500001": ["PubMed", "SOFT"],
@@ -1346,7 +1319,9 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
         version="geo-2026-06",
     )
 
-    with StoreLifecycle(root, transport=shared_transport, lock_timeout=0.0) as lc:
+    with StoreLifecycle(
+        root, transport=shared_transport, lock_timeout=0.0, sleep=lambda _: None
+    ) as lc:
         # 1. sync_links ingests valid links, filters placeholders, records geo_link sources.
         sync_res = lc.sync_links(feed, today=today)
         assert sync_res.feed_version == "geo-2026-06"
@@ -1366,39 +1341,27 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
         _, _ = lc.mutate("setup", setup_papers, today=today)
 
         # 3. run_pmc_sync and run_daily both use the single shared transport under lock.
-        pmc_results = lc.run_pmc_sync(
+        pmc_results, pmc_release_id = lc.run_pmc_sync(
             today=today,
             limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
-            sleep=lambda _: None,
         )
         assert len(pmc_results) == 1
         assert pmc_results[0].xml_fetched is True
+        assert pmc_release_id
 
-        daily_summary, _ = lc.run_daily(
+        daily_summary, daily_release_id = lc.run_daily(
             today=today,
             accounts=[Account(key="sk-lc-secret", email="lc@lab.org")],
             openalex_limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
             host_limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
             quota_per_account=5,
-            sleep=lambda _: None,
         )
         assert daily_summary.openalex_fetched == 1
+        assert daily_release_id
         assert any("pmc-oa-opendata.s3.amazonaws.com" in c["url"] for c in shared_transport.calls)
         assert any("content.openalex.org" in c["url"] for c in shared_transport.calls)
 
-        # 4. restore acquires store_lock before executing restore_fn.
-        lock_seen_during_restore = False
-
-        def fake_restore(store_root: Path) -> str:
-            nonlocal lock_seen_during_restore
-            lock_seen_during_restore = (store_root / LOCK).is_file()
-            return "restored-ok"
-
-        assert lc.restore(fake_restore, today=today) == "restored-ok"
-        assert lock_seen_during_restore is True
-        assert not (root / LOCK).exists()
-
-        # 5. Contended lock blocks EVERY mutating operation (sync_links, mutate, pmc_sync, daily, restore).
+        # 4. Contended lock blocks EVERY mutating operation (sync_links, mutate, pmc_sync, daily).
         with store_lock(root, "external-writer", timeout=0.0):
             # Simulate another non-reentrant process by clearing re-entrancy env temporarily.
             import os
@@ -1413,8 +1376,6 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
                     lc.run_pmc_sync(today=today)
                 with pytest.raises(LockError):
                     lc.run_daily(today=today, accounts=[])
-                with pytest.raises(LockError):
-                    lc.restore(lambda _: None, today=today)
             finally:
                 if saved_env is not None:
                     os.environ["LABPAPER_LOCK_OWNER"] = saved_env
