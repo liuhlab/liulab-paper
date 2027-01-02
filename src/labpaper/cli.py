@@ -10,9 +10,9 @@ from typing import Annotated
 import typer
 
 from labpaper import __version__ as _package_version
+from labpaper._authors_cli import authors_app
 from labpaper._gcs import GoogleCloudStorageBackend, SubprocessRclone
 from labpaper._http import HttpTransport
-from labpaper.authors import authors_app
 from labpaper.compactor import compact as run_compact
 from labpaper.errors import LabPaperError
 from labpaper.hpc import apply_offline
