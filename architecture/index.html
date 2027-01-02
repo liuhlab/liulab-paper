@@ -1,0 +1,1348 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Shared paper, supplement, and author store for the Liu Lab.">
+      
+      
+      
+        <link rel="canonical" href="https://liuhlab.github.io/liulab-paper/architecture/">
+      
+      
+        <link rel="prev" href="./..">
+      
+      
+        <link rel="next" href="../api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.57">
+    
+    
+      
+        <title>Architecture - liulab-paper</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.5da3a30f.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/diagrams.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-label="Navigation"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#architecture" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="liulab-paper" class="md-header__button md-logo" aria-label="liulab-paper" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer" aria-label="Navigation">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            liulab-paper
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search" aria-label="Search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/liuhlab/liulab-paper" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    liuhlab/liulab-paper
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="liulab-paper" class="md-nav__button md-logo" aria-label="liulab-paper" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    liulab-paper
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/liuhlab/liulab-paper" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    liuhlab/liulab-paper
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#end-to-end-information-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        End-to-end information flow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-and-directory-organization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        File and directory organization
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File and directory organization">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#paper-files-and-compression" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Paper files and compression
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#releases-catalog-and-recovery-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Releases, catalog, and recovery files
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#daily-and-weekly-routines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Daily and weekly routines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Daily and weekly routines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#daily-pipeline-labpaper-run-daily" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Daily pipeline (<code>labpaper run-daily</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#weekly-author-sweep-labpaper-run-weekly" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Weekly author sweep (<code>labpaper run-weekly</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#codebase-subpackage-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Codebase subpackage map
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#end-to-end-information-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        End-to-end information flow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-and-directory-organization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        File and directory organization
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File and directory organization">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#paper-files-and-compression" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Paper files and compression
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#releases-catalog-and-recovery-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Releases, catalog, and recovery files
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#daily-and-weekly-routines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Daily and weekly routines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Daily and weekly routines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#daily-pipeline-labpaper-run-daily" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Daily pipeline (<code>labpaper run-daily</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#weekly-author-sweep-labpaper-run-weekly" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Weekly author sweep (<code>labpaper run-weekly</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#codebase-subpackage-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Codebase subpackage map
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+  
+  
+
+
+<h1 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h1>
+<p><code>liulab-paper</code> stores papers, figures, supplements, and author records for the Liu Lab. One
+shared store serves local analysis scripts, the LIMS web server, and offline cluster jobs.</p>
+<p>Every site reads from immutable snapshots. Sites never overwrite shared tables in place.
+This page shows how data moves, how files sit on disk and in the cloud, how daily and weekly
+jobs run, and how the Python package is split.</p>
+<h2 id="end-to-end-information-flow">End-to-end information flow<a class="headerlink" href="#end-to-end-information-flow" title="Permanent link">&para;</a></h2>
+<p>Papers enter the store from four external sources. A link feed supplies GEO and SRA paper
+links as JSONL or TSV files. PubMed and PMC S3 supply metadata, open-access XML, PDFs,
+figures, and supplements. OpenAlex and ORCID supply work metadata, PDFs, host URLs, and
+author records. Publisher and DataCite routes (eLife, PLOS, bioRxiv, Zenodo, Figshare, and
+Dryad) supply extra figures and datasets for priority papers.</p>
+<p>A local store runs under one cross-host lock and writes immutable release snapshots. When
+sites share data through Google Cloud Storage (GCS), producers write append-only inbox
+batches under <code>inbox/&lt;site&gt;/&lt;batch_id&gt;/</code>. A batch becomes ready only when its <code>_READY.json</code>
+marker is written last.</p>
+<p>One compactor reads ready batches, merges rows in fixed role order (<code>human</code> and <code>lims</code> beat
+<code>bot</code>, with UTC last-write-wins inside a role), checks the 5% delete guard, writes a new
+release under <code>releases/&lt;release_id&gt;/</code>, and flips <code>current/head.json</code> with
+<code>ifGenerationMatch</code>.</p>
+<figure class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 560" role="img" aria-labelledby="title-flow desc-flow">
+  <title id="title-flow">End-to-end information flow</title>
+  <desc id="desc-flow">Flow of paper links, metadata, article files, and curation edits from external databases through a local store and the GCS single-compactor split-plane to LIMS, offline HPC clusters, and PaperReader.</desc>
+  <defs>
+    <marker id="arrow-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-flow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Column 1: External databases -->
+  <rect x="14" y="16" width="206" height="444" rx="10" class="d-panel-ext"/>
+  <text x="117" y="38" text-anchor="middle" class="d-panel-title">1. External databases</text>
+
+  <rect x="28" y="54" width="178" height="72" rx="7" class="d-box-ext"/>
+  <text x="117" y="75" text-anchor="middle" class="d-title">Link feed</text>
+  <text x="117" y="93" text-anchor="middle" class="d-sub">GEO &amp; SRA links</text>
+  <text x="117" y="109" text-anchor="middle" class="d-sub">JSONL or TSV via FileLinkFeed</text>
+
+  <rect x="28" y="142" width="178" height="82" rx="7" class="d-box-ext"/>
+  <text x="117" y="163" text-anchor="middle" class="d-title">PubMed &amp; PMC S3</text>
+  <text x="117" y="181" text-anchor="middle" class="d-sub">E-utilities XML metadata</text>
+  <text x="117" y="197" text-anchor="middle" class="d-sub">Open-access JATS XML,</text>
+  <text x="117" y="213" text-anchor="middle" class="d-sub">PDFs, figures, supplements</text>
+
+  <rect x="28" y="240" width="178" height="82" rx="7" class="d-box-ext"/>
+  <text x="117" y="261" text-anchor="middle" class="d-title">OpenAlex &amp; ORCID</text>
+  <text x="117" y="279" text-anchor="middle" class="d-sub">Works, PDFs, host URLs</text>
+  <text x="117" y="295" text-anchor="middle" class="d-sub">Tier-1 bylines &amp; Tier-2</text>
+  <text x="117" y="311" text-anchor="middle" class="d-sub">author timelines</text>
+
+  <rect x="28" y="338" width="178" height="106" rx="7" class="d-box-ext"/>
+  <text x="117" y="360" text-anchor="middle" class="d-title">Publishers &amp; DataCite</text>
+  <text x="117" y="379" text-anchor="middle" class="d-sub">eLife, PLOS, bioRxiv</text>
+  <text x="117" y="397" text-anchor="middle" class="d-sub">Zenodo, Figshare, Dryad</text>
+  <text x="117" y="415" text-anchor="middle" class="d-sub">Priority figures &amp; datasets</text>
+  <text x="117" y="431" text-anchor="middle" class="d-sub">via PacedClient</text>
+
+  <!-- Column 2: Local store -->
+  <rect x="256" y="16" width="206" height="444" rx="10" class="d-panel-store"/>
+  <text x="359" y="38" text-anchor="middle" class="d-panel-title">2. Local store</text>
+
+  <rect x="270" y="54" width="178" height="84" rx="7" class="d-box-store"/>
+  <text x="359" y="75" text-anchor="middle" class="d-title">StoreLifecycle</text>
+  <text x="359" y="93" text-anchor="middle" class="d-sub">Cross-host .lock +</text>
+  <text x="359" y="109" text-anchor="middle" class="d-sub">.daily-journal.jsonl replay</text>
+  <text x="359" y="125" text-anchor="middle" class="d-sub">sync-links, pmc, daily</text>
+
+  <rect x="270" y="154" width="178" height="92" rx="7" class="d-box-store"/>
+  <text x="359" y="175" text-anchor="middle" class="d-title">PaperTables &amp; Release</text>
+  <text x="359" y="193" text-anchor="middle" class="d-sub">12 canonical Parquets +</text>
+  <text x="359" y="209" text-anchor="middle" class="d-sub">manifest.parquet digests</text>
+  <text x="359" y="225" text-anchor="middle" class="d-sub">current/head.json pointer</text>
+  <text x="359" y="241" text-anchor="middle" class="d-sub">Optional catalog.sqlite</text>
+
+  <rect x="270" y="262" width="178" height="84" rx="7" class="d-box-store"/>
+  <text x="359" y="283" text-anchor="middle" class="d-title">papers/ archive</text>
+  <text x="359" y="301" text-anchor="middle" class="d-sub">Verified XML, PDF, figures,</text>
+  <text x="359" y="317" text-anchor="middle" class="d-sub">and supplements</text>
+  <text x="359" y="333" text-anchor="middle" class="d-sub">zstd text/XML; raw PDF/img</text>
+
+  <rect x="270" y="362" width="178" height="82" rx="7" class="d-box-curation"/>
+  <text x="359" y="383" text-anchor="middle" class="d-title">Curation &amp; uploads</text>
+  <text x="359" y="401" text-anchor="middle" class="d-sub">curate add/promote/demote</text>
+  <text x="359" y="417" text-anchor="middle" class="d-sub">authors approve/retire</text>
+  <text x="359" y="433" text-anchor="middle" class="d-sub">ingest-upload verification</text>
+
+  <!-- Column 3: GCS single-compactor split-plane -->
+  <rect x="498" y="16" width="212" height="444" rx="10" class="d-panel-cloud"/>
+  <text x="604" y="38" text-anchor="middle" class="d-panel-title">3. GCS split-plane</text>
+
+  <rect x="512" y="54" width="184" height="86" rx="7" class="d-box-cloud"/>
+  <text x="604" y="74" text-anchor="middle" class="d-title">Inbox batch</text>
+  <text x="604" y="92" text-anchor="middle" class="d-mono-sub">inbox/&lt;site&gt;/&lt;batch&gt;/</text>
+  <text x="604" y="109" text-anchor="middle" class="d-sub">delta.jsonl + payload/</text>
+  <text x="604" y="125" text-anchor="middle" class="d-sub">_READY.json (CAS create)</text>
+
+  <rect x="512" y="162" width="184" height="96" rx="7" class="d-box-cloud"/>
+  <text x="604" y="183" text-anchor="middle" class="d-title">Single Compactor</text>
+  <text x="604" y="201" text-anchor="middle" class="d-sub">Merges ready batches</text>
+  <text x="604" y="217" text-anchor="middle" class="d-sub">Role order: human/lims &gt; bot</text>
+  <text x="604" y="233" text-anchor="middle" class="d-sub">UTC LWW + 5% delete guard</text>
+  <text x="604" y="249" text-anchor="middle" class="d-sub">Writes _COMPACTED.json</text>
+
+  <rect x="512" y="280" width="184" height="94" rx="7" class="d-box-cloud"/>
+  <text x="604" y="301" text-anchor="middle" class="d-title">Canonical Release</text>
+  <text x="604" y="319" text-anchor="middle" class="d-mono-sub">releases/&lt;id&gt;/</text>
+  <text x="604" y="336" text-anchor="middle" class="d-sub">12 Parquets + manifest +</text>
+  <text x="604" y="352" text-anchor="middle" class="d-sub">catalog.sqlite (11 FTS5)</text>
+  <text x="604" y="368" text-anchor="middle" class="d-sub">head.json (ifGenerationMatch)</text>
+
+  <rect x="512" y="388" width="184" height="56" rx="7" class="d-box-cloud"/>
+  <text x="604" y="409" text-anchor="middle" class="d-title">GCS papers/ archive</text>
+  <text x="604" y="428" text-anchor="middle" class="d-sub">Streamed copy (no rclone sync)</text>
+
+  <!-- Column 4: Consumers -->
+  <rect x="746" y="16" width="220" height="444" rx="10" class="d-panel-consumer"/>
+  <text x="856" y="38" text-anchor="middle" class="d-panel-title">4. Downstream sites</text>
+
+  <rect x="760" y="54" width="192" height="114" rx="7" class="d-box-consumer"/>
+  <text x="856" y="75" text-anchor="middle" class="d-title">LIMS VM (metadata-only)</text>
+  <text x="856" y="93" text-anchor="middle" class="d-sub">LimsClient polls head.json</text>
+  <text x="856" y="109" text-anchor="middle" class="d-sub">Swaps local catalog.sqlite</text>
+  <text x="856" y="125" text-anchor="middle" class="d-sub">Mints V4 signed URLs &amp;</text>
+  <text x="856" y="141" text-anchor="middle" class="d-sub">streams small .zst assets</text>
+  <text x="856" y="157" text-anchor="middle" class="d-sub">Writes curation batches back</text>
+
+  <rect x="760" y="186" width="192" height="122" rx="7" class="d-box-consumer"/>
+  <text x="856" y="207" text-anchor="middle" class="d-title">Offline HPC cluster</text>
+  <text x="856" y="225" text-anchor="middle" class="d-sub">3-phase split-plane sync:</text>
+  <text x="856" y="243" text-anchor="middle" class="d-sub">1. Login: pull-delta to stage</text>
+  <text x="856" y="261" text-anchor="middle" class="d-sub">2. Compute: apply offline</text>
+  <text x="856" y="279" text-anchor="middle" class="d-sub">3. Login: push-batch to inbox</text>
+  <text x="856" y="297" text-anchor="middle" class="d-sub">Checks 5% delete guard</text>
+
+  <rect x="760" y="326" width="192" height="118" rx="7" class="d-box-consumer"/>
+  <text x="856" y="347" text-anchor="middle" class="d-title">PaperReader &amp; subsets</text>
+  <text x="856" y="365" text-anchor="middle" class="d-sub">Pinned release reads via</text>
+  <text x="856" y="381" text-anchor="middle" class="d-sub">catalog.sqlite or Parquet</text>
+  <text x="856" y="399" text-anchor="middle" class="d-sub">JATS / lazy PDF sections</text>
+  <text x="856" y="417" text-anchor="middle" class="d-sub">export_subset for seqforge</text>
+  <text x="856" y="433" text-anchor="middle" class="d-sub">&amp; portable study bundles</text>
+
+  <!-- Primary flow arrows between columns -->
+  <path d="M 220 96 L 256 96" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 200 L 256 200" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 304 L 256 304" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 392 L 256 392" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Local store to GCS inbox -->
+  <path d="M 462 96 L 498 96" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <text x="480" y="88" text-anchor="middle" class="d-edge-label">batch</text>
+  <path d="M 448 403 L 480 403 L 480 112 L 512 112" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Internal GCS flow -->
+  <path d="M 604 140 L 604 162" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 604 258 L 604 280" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 604 374 L 604 388" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- GCS to downstream consumers -->
+  <path d="M 696 312 L 728 312 L 728 112 L 760 112" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 696 328 L 734 328 L 734 246 L 760 246" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 696 416 L 740 416 L 740 385 L 760 385" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Feedback lane at bottom: LIMS & HPC writeback to GCS inbox -->
+  <rect x="14" y="476" width="952" height="70" rx="8" class="d-panel-dashed"/>
+  <text x="32" y="498" class="d-title">Write-back path (producer sites never overwrite releases directly)</text>
+  <text x="32" y="518" class="d-sub">LIMS uploads, manual curation edits, and offline HPC compute results all write append-only inbox batches with _READY.json.</text>
+  <text x="32" y="534" class="d-sub">Only the single Compactor merges ready batches into the next immutable release and flips current/head.json.</text>
+
+  <!-- Feedback dashed arrow from Column 4 back to GCS inbox -->
+  <path d="M 952 154 L 970 154 L 970 468 L 488 468 L 488 78 L 512 78" class="d-arrow-dashed" marker-end="url(#arrow-flow)"/>
+  <path d="M 952 276 L 970 276" class="d-arrow-dashed"/>
+</svg>
+
+<figcaption>End-to-end information flow from external databases through local storage and the GCS single-compactor split-plane to LIMS, offline HPC clusters, and local readers.</figcaption>
+</figure>
+
+<p>Downstream sites read from the active release without blocking writers:</p>
+<ul>
+<li><strong>LIMS VM (metadata-only).</strong> <code>LimsClient</code> polls <code>current/head.json</code> with
+  <code>ifGenerationNotMatch</code> and swaps a local <code>catalog.sqlite</code> file atomically. It never
+  mirrors <code>papers/</code>. Instead, it mints short-lived V4 signed URLs or streams small <code>.zst</code>
+  files on demand, and writes curation edits back as inbox batches.</li>
+<li><strong>Offline HPC cluster.</strong> Compute nodes have no internet access, so sync runs in three
+  steps. A login node runs <code>pull-delta</code> into a shared staging folder. An offline compute
+  node checks digests, checks the 5% delete guard, and runs <code>apply</code> to activate the release.
+  A login node then runs <code>push-batch</code> to send compute outputs back to the cloud inbox.</li>
+<li><strong>Local readers and portable subsets.</strong> <code>PaperReader</code> pins one release snapshot and reads
+  from <code>catalog.sqlite</code> when present or directly from Parquet tables. <code>export_subset</code> builds
+  a small self-contained store for a single study or downstream tool.</li>
+</ul>
+<h2 id="file-and-directory-organization">File and directory organization<a class="headerlink" href="#file-and-directory-organization" title="Permanent link">&para;</a></h2>
+<p>Local stores and GCS buckets share the same layout for <code>papers/</code>, <code>releases/&lt;release_id&gt;/</code>,
+and <code>current/</code>. Keeping the two layouts aligned lets files copy between local disks, HPC
+staging directories, and cloud storage without rewriting paths.</p>
+<figure class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 580" role="img" aria-labelledby="title-layout desc-layout">
+  <title id="title-layout">Local store and GCS bucket file layout</title>
+  <desc id="desc-layout">Side-by-side comparison of the local store directory tree and the GCS bucket object layout, showing sharded papers, immutable releases, active pointers, recovery files, and producer inbox batches.</desc>
+  <defs>
+    <marker id="arrow-layout" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-layout-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Left Panel: Local store -->
+  <rect x="14" y="16" width="460" height="492" rx="10" class="d-panel-store"/>
+  <text x="32" y="40" class="d-panel-title">Local store root</text>
+  <text x="160" y="40" class="d-mono-sub">&lt;store_root&gt;/</text>
+
+  <!-- labpaper.toml -->
+  <rect x="28" y="54" width="432" height="36" rx="6" class="d-box-store"/>
+  <text x="42" y="76" class="d-mono">labpaper.toml</text>
+  <text x="168" y="76" class="d-sub">Store marker (format_version = 1)</text>
+
+  <!-- papers/ -->
+  <rect x="28" y="100" width="432" height="106" rx="6" class="d-box-store"/>
+  <text x="42" y="121" class="d-mono">papers/</text>
+  <text x="114" y="121" class="d-sub">Sharded article archive (path-confined)</text>
+  <text x="52" y="142" class="d-mono-sub">39637nnn/39637862/</text>
+  <text x="206" y="142" class="d-sub">39637862.xml.zst, .pdf, fig/, suppl/</text>
+  <text x="52" y="162" class="d-mono-sub">doi/10.1101%2F.../</text>
+  <text x="206" y="162" class="d-sub">DOI-keyed papers without a PMID</text>
+  <text x="52" y="182" class="d-mono-sub">local/&lt;26-char-ulid&gt;/</text>
+  <text x="206" y="182" class="d-sub">Unpublished lab manuscripts</text>
+  <text x="52" y="198" class="d-sub">Text/XML/TIFF/SVG stored .zst; PDF/PNG/ZIP stored raw</text>
+
+  <!-- releases/<id>/ -->
+  <rect x="28" y="216" width="432" height="122" rx="6" class="d-box-store"/>
+  <text x="42" y="237" class="d-mono">releases/&lt;release_id&gt;/</text>
+  <text x="220" y="237" class="d-sub">Immutable release snapshot</text>
+  <text x="52" y="258" class="d-sub">12 data Parquets: papers, paper_info, files, paper_items,</text>
+  <text x="52" y="274" class="d-sub">paper_item_files, paper_sources, authors_t1, paper_authors,</text>
+  <text x="52" y="290" class="d-sub">curated_authors, curated_author_links, curation_notes, curation_audit</text>
+  <text x="52" y="309" class="d-mono-sub">manifest.parquet</text>
+  <text x="172" y="309" class="d-sub">SHA-256 digests + row counts</text>
+  <text x="52" y="327" class="d-mono-sub">attempts.parquet</text>
+  <text x="172" y="327" class="d-sub">Local fetch log; optional catalog.sqlite</text>
+
+  <!-- current/ -->
+  <rect x="28" y="348" width="432" height="44" rx="6" class="d-box-store"/>
+  <text x="42" y="367" class="d-mono">current/</text>
+  <text x="114" y="367" class="d-mono-sub">head.json</text>
+  <text x="182" y="367" class="d-sub">(active release pointer)</text>
+  <text x="114" y="384" class="d-mono-sub">status.json</text>
+  <text x="192" y="384" class="d-sub">(last run health &amp; counts)</text>
+
+  <!-- Runtime & recovery files -->
+  <rect x="28" y="402" width="432" height="94" rx="6" class="d-panel-dashed"/>
+  <text x="42" y="422" class="d-title">Runtime &amp; crash-recovery files (local only)</text>
+  <text x="52" y="442" class="d-mono-sub">.lock</text>
+  <text x="196" y="442" class="d-sub">Cross-host hard-link + Slurm check</text>
+  <text x="52" y="459" class="d-mono-sub">.daily-journal.jsonl</text>
+  <text x="196" y="459" class="d-sub">Append-only crash replay log</text>
+  <text x="52" y="476" class="d-mono-sub">.pending-files.json</text>
+  <text x="196" y="476" class="d-sub">&amp; .saving-tables.json (2-phase)</text>
+  <text x="52" y="491" class="d-mono-sub">.tmp/</text>
+  <text x="196" y="491" class="d-sub">Scratch folder cleared on recovery</text>
+
+  <!-- Right Panel: GCS bucket -->
+  <rect x="506" y="16" width="460" height="492" rx="10" class="d-panel-cloud"/>
+  <text x="524" y="40" class="d-panel-title">GCS bucket layout</text>
+  <text x="676" y="40" class="d-mono-sub">gs://&lt;bucket&gt;/&lt;prefix&gt;/</text>
+
+  <!-- GCS papers/ -->
+  <rect x="520" y="54" width="432" height="82" rx="6" class="d-box-cloud"/>
+  <text x="534" y="75" class="d-mono">papers/</text>
+  <text x="606" y="75" class="d-sub">Shared article object archive</text>
+  <text x="544" y="96" class="d-sub">Same &lt;group&gt;/&lt;key&gt;, doi/&lt;quoted&gt;, local/&lt;ulid&gt; paths</text>
+  <text x="544" y="114" class="d-sub">Uploaded via streaming GcsBackend or rclone copy</text>
+  <text x="544" y="129" class="d-sub">Served to LIMS via V4 signed URLs or .zst streaming</text>
+
+  <!-- GCS inbox/ -->
+  <rect x="520" y="148" width="432" height="122" rx="6" class="d-box-cloud"/>
+  <text x="534" y="169" class="d-mono">inbox/&lt;site&gt;/&lt;batch_id&gt;/</text>
+  <text x="720" y="169" class="d-sub">Append-only producer staging</text>
+  <text x="544" y="191" class="d-mono-sub">delta.jsonl</text>
+  <text x="676" y="191" class="d-sub">NDJSON upsert / delete / append ops</text>
+  <text x="544" y="210" class="d-mono-sub">payload/papers/...</text>
+  <text x="676" y="210" class="d-sub">New or uploaded paper files</text>
+  <text x="544" y="229" class="d-mono-sub">_READY.json</text>
+  <text x="676" y="229" class="d-sub">Written last (ifGenerationMatch=0)</text>
+  <text x="544" y="248" class="d-mono-sub">_COMPACTED.json</text>
+  <text x="676" y="248" class="d-sub">Written by Compactor after merge</text>
+  <text x="544" y="264" class="d-sub">Sites: lims, hpc, local curation or upload runs</text>
+
+  <!-- GCS releases/<id>/ -->
+  <rect x="520" y="282" width="432" height="126" rx="6" class="d-box-cloud"/>
+  <text x="534" y="303" class="d-mono">releases/&lt;release_id&gt;/</text>
+  <text x="712" y="303" class="d-sub">Canonical compacted release</text>
+  <text x="544" y="325" class="d-sub">12 canonical data Parquets + manifest.parquet</text>
+  <text x="544" y="343" class="d-sub">No attempts.parquet (fetch attempts stay local)</text>
+  <text x="544" y="362" class="d-mono-sub">catalog.sqlite</text>
+  <text x="652" y="362" class="d-sub">Always built by Compactor (11 FTS5 tables;</text>
+  <text x="652" y="378" class="d-sub">omits attempts and curation_audit)</text>
+  <text x="544" y="397" class="d-sub">Never edited in place; readers pin one release ID</text>
+
+  <!-- GCS current/ -->
+  <rect x="520" y="420" width="432" height="76" rx="6" class="d-box-cloud"/>
+  <text x="534" y="441" class="d-mono">current/</text>
+  <text x="606" y="441" class="d-sub">Active cloud release pointers</text>
+  <text x="544" y="463" class="d-mono-sub">head.json</text>
+  <text x="640" y="463" class="d-sub">Atomic CAS swap (ifGenerationMatch)</text>
+  <text x="544" y="482" class="d-mono-sub">status.json</text>
+  <text x="640" y="482" class="d-sub">Last compaction health and counts</text>
+
+  <!-- Connecting comparison arrows between local and GCS -->
+  <path d="M 460 132 L 484 132 L 484 95 L 520 95" class="d-arrow-accent" marker-start="url(#arrow-layout-accent)" marker-end="url(#arrow-layout-accent)"/>
+  <path d="M 460 280 L 488 280 L 488 345 L 520 345" class="d-arrow" marker-start="url(#arrow-layout)" marker-end="url(#arrow-layout)"/>
+  <path d="M 460 370 L 484 370 L 484 458 L 520 458" class="d-arrow-dashed" marker-start="url(#arrow-layout)" marker-end="url(#arrow-layout)"/>
+
+  <!-- Bottom summary bar -->
+  <rect x="14" y="522" width="952" height="44" rx="8" class="d-panel"/>
+  <text x="490" y="541" text-anchor="middle" class="d-title">Shared invariants across local and cloud stores</text>
+  <text x="490" y="558" text-anchor="middle" class="d-sub">Every release directory is immutable and hash-verified. Relative paths stay inside papers/, filenames cap at 200 UTF-8 bytes, and no secrets enter store files.</text>
+</svg>
+
+<figcaption>Side-by-side directory layout for a local store root and a GCS bucket.</figcaption>
+</figure>
+
+<h3 id="paper-files-and-compression">Paper files and compression<a class="headerlink" href="#paper-files-and-compression" title="Permanent link">&para;</a></h3>
+<p>Every stored file stays inside <code>papers/</code> and follows one naming rule:</p>
+<ul>
+<li>PMID papers live under <code>papers/&lt;pmid[:-3]&gt;nnn/&lt;pmid&gt;/</code>.</li>
+<li>DOI papers without a PMID live under <code>papers/doi/&lt;url-encoded-doi&gt;/</code>.</li>
+<li>Unpublished manuscripts live under <code>papers/local/&lt;ulid&gt;/</code>.</li>
+</ul>
+<p>Figures sit in <code>fig/</code> and supplements sit in <code>suppl/</code> under each paper folder. Filenames cap
+at 200 UTF-8 bytes with a short hash tag when needed. Text, XML, TSV, CSV, SVG, and TIFF
+files are stored with zstd compression (<code>.zst</code>). Already compressed formats like PDF, PNG,
+JPEG, and ZIP stay uncompressed.</p>
+<h3 id="releases-catalog-and-recovery-files">Releases, catalog, and recovery files<a class="headerlink" href="#releases-catalog-and-recovery-files" title="Permanent link">&para;</a></h3>
+<p>Each folder under <code>releases/&lt;release_id&gt;/</code> is immutable. It holds 12 sorted Parquet data
+tables plus <code>manifest.parquet</code> with SHA-256 checksums and row counts. Local saves also keep
+<code>attempts.parquet</code> for job-internal retry history.</p>
+<p><code>catalog.sqlite</code> is a read-only SQLite full-text search index built from 11 of the 12 data
+tables. Both <code>attempts</code> and the append-only <code>curation_audit</code> table stay Parquet-only so the
+search catalog stays small. Local <code>PaperTables.save()</code> skips building <code>catalog.sqlite</code> by
+default to keep multi-step passes fast. The cloud compactor, migration, subset export, and
+tiny-store builders always build <code>catalog.sqlite</code> and record it in <code>current/head.json</code>.</p>
+<p>Local stores keep four runtime files at the root: <code>.lock</code> for cross-host locking,
+<code>.daily-journal.jsonl</code> for crash replay during long passes, <code>.pending-files.json</code> and
+<code>.saving-tables.json</code> for two-phase commit recovery, and <code>.tmp/</code> for scratch work. None of
+these local runtime files are uploaded to GCS.</p>
+<h2 id="daily-and-weekly-routines">Daily and weekly routines<a class="headerlink" href="#daily-and-weekly-routines" title="Permanent link">&para;</a></h2>
+<p>Routine maintenance runs through two scheduled commands: <code>labpaper run-daily</code> and
+<code>labpaper run-weekly</code>.</p>
+<figure class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 610" role="img" aria-labelledby="title-routine desc-routine">
+  <title id="title-routine">Paper store daily and weekly routine</title>
+  <desc id="desc-routine">Five-step daily acquisition and curation pipeline (enrich metadata, Tier-2 author poll with homonym guard, daily PDF pass with acquisition ladder and 365-day embargo, priority asset curation, and status or compaction), plus the weekly Tier-2 author maintenance sweep.</desc>
+  <defs>
+    <marker id="arrow-routine" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-routine-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Top panel: Daily routine -->
+  <rect x="14" y="14" width="952" height="432" rx="10" class="d-panel-store"/>
+  <text x="32" y="38" class="d-panel-title">Daily routine: labpaper run-daily</text>
+  <text x="278" y="38" class="d-sub">(runs under cross-host .lock with .daily-journal.jsonl crash replay)</text>
+
+  <!-- Step 1 -->
+  <rect x="28" y="54" width="174" height="162" rx="7" class="d-box-ext"/>
+  <text x="115" y="75" text-anchor="middle" class="d-title">1. Enrich metadata</text>
+  <text x="115" y="92" text-anchor="middle" class="d-mono-sub">enrich_metadata</text>
+  <text x="115" y="114" text-anchor="middle" class="d-sub">PubMed &amp; OpenAlex</text>
+  <text x="115" y="130" text-anchor="middle" class="d-sub">Priority papers first</text>
+  <text x="115" y="148" text-anchor="middle" class="d-sub">Forward rekey:</text>
+  <text x="115" y="164" text-anchor="middle" class="d-mono-sub">local: -&gt; DOI -&gt; PMID</text>
+  <text x="115" y="184" text-anchor="middle" class="d-sub">Ingests Tier-1 bylines</text>
+  <text x="115" y="200" text-anchor="middle" class="d-sub">(zero extra API calls)</text>
+
+  <!-- Step 2 -->
+  <rect x="216" y="54" width="176" height="162" rx="7" class="d-box-curation"/>
+  <text x="304" y="75" text-anchor="middle" class="d-title">2. Tier-2 author poll</text>
+  <text x="304" y="92" text-anchor="middle" class="d-mono-sub">poll_tier2_daily</text>
+  <text x="304" y="114" text-anchor="middle" class="d-sub">Batch OpenAlex query</text>
+  <text x="304" y="130" text-anchor="middle" class="d-sub">(default 60-day window)</text>
+  <text x="304" y="150" text-anchor="middle" class="d-title">Homonym guard</text>
+  <text x="304" y="168" text-anchor="middle" class="d-sub">Raw ORCID + dated</text>
+  <text x="304" y="184" text-anchor="middle" class="d-sub">career lineage check</text>
+  <text x="304" y="202" text-anchor="middle" class="d-sub">pass | exclude | review</text>
+
+  <!-- Step 3 -->
+  <rect x="406" y="54" width="176" height="162" rx="7" class="d-box-store"/>
+  <text x="494" y="75" text-anchor="middle" class="d-title">3. Daily PDF pass</text>
+  <text x="494" y="92" text-anchor="middle" class="d-mono-sub">daily_pass</text>
+  <text x="494" y="114" text-anchor="middle" class="d-sub">Walks acquisition ladder</text>
+  <text x="494" y="130" text-anchor="middle" class="d-sub">Respects per-account</text>
+  <text x="494" y="146" text-anchor="middle" class="d-sub">daily OpenAlex quota</text>
+  <text x="494" y="166" text-anchor="middle" class="d-sub">Appends every fetch to</text>
+  <text x="494" y="182" text-anchor="middle" class="d-mono-sub">.daily-journal.jsonl</text>
+  <text x="494" y="200" text-anchor="middle" class="d-sub">Verifies PDFs (lazy [pdf])</text>
+
+  <!-- Step 4 -->
+  <rect x="596" y="54" width="176" height="162" rx="7" class="d-box-curation"/>
+  <text x="684" y="75" text-anchor="middle" class="d-title">4. Priority assets</text>
+  <text x="684" y="92" text-anchor="middle" class="d-mono-sub">run_priority_assets</text>
+  <text x="684" y="114" text-anchor="middle" class="d-sub">eLife, PLOS, bioRxiv</text>
+  <text x="684" y="130" text-anchor="middle" class="d-sub">Zenodo, Figshare, Dryad</text>
+  <text x="684" y="148" text-anchor="middle" class="d-sub">Expands bundles &amp;</text>
+  <text x="684" y="164" text-anchor="middle" class="d-sub">300-DPI figure upgrade</text>
+  <text x="684" y="184" text-anchor="middle" class="d-sub">Verifies images/PDFs;</text>
+  <text x="684" y="200" text-anchor="middle" class="d-sub">defers oversized files</text>
+
+  <!-- Step 5 -->
+  <rect x="786" y="54" width="166" height="162" rx="7" class="d-box-cloud"/>
+  <text x="869" y="75" text-anchor="middle" class="d-title">5. Save &amp; status</text>
+  <text x="869" y="92" text-anchor="middle" class="d-mono-sub">settle + save</text>
+  <text x="869" y="114" text-anchor="middle" class="d-sub">Commits immutable</text>
+  <text x="869" y="130" text-anchor="middle" class="d-sub">release snapshot</text>
+  <text x="869" y="148" text-anchor="middle" class="d-sub">Optional GCS compact</text>
+  <text x="869" y="166" text-anchor="middle" class="d-sub">Writes status.json</text>
+  <text x="869" y="184" text-anchor="middle" class="d-sub">Feishu webhook alert</text>
+  <text x="869" y="200" text-anchor="middle" class="d-sub">on any failed step</text>
+
+  <!-- Step connectors -->
+  <path d="M 202 135 L 216 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 392 135 L 406 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 582 135 L 596 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 772 135 L 786 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+
+  <!-- Detail row inside Daily panel: Acquisition ladder (left) + Deferred & Verification policy (right) -->
+  <rect x="28" y="236" width="554" height="194" rx="8" class="d-panel"/>
+  <text x="44" y="258" class="d-title">Acquisition ladder (ordered full-text tiers)</text>
+
+  <rect x="44" y="272" width="108" height="62" rx="6" class="d-box-consumer"/>
+  <text x="98" y="293" text-anchor="middle" class="d-mono">1. pmc</text>
+  <text x="98" y="311" text-anchor="middle" class="d-sub">Free S3 XML,</text>
+  <text x="98" y="325" text-anchor="middle" class="d-sub">PDF &amp; figures</text>
+
+  <rect x="172" y="272" width="122" height="62" rx="6" class="d-box-warn"/>
+  <text x="233" y="293" text-anchor="middle" class="d-title">365-day embargo</text>
+  <text x="233" y="311" text-anchor="middle" class="d-sub">Holds paid &amp; manual</text>
+  <text x="233" y="325" text-anchor="middle" class="d-sub">tiers for PMC first</text>
+
+  <rect x="314" y="272" width="118" height="62" rx="6" class="d-box-ext"/>
+  <text x="373" y="293" text-anchor="middle" class="d-mono">2. openalex</text>
+  <text x="373" y="311" text-anchor="middle" class="d-sub">Multi-account</text>
+  <text x="373" y="325" text-anchor="middle" class="d-sub">quota PDFs</text>
+
+  <rect x="452" y="272" width="114" height="62" rx="6" class="d-box-store"/>
+  <text x="509" y="293" text-anchor="middle" class="d-mono">3. host</text>
+  <text x="509" y="311" text-anchor="middle" class="d-sub">Direct open</text>
+  <text x="509" y="325" text-anchor="middle" class="d-sub">host PDF URLs</text>
+
+  <path d="M 152 303 L 172 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 294 303 L 314 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 432 303 L 452 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+
+  <rect x="44" y="348" width="522" height="68" rx="6" class="d-box"/>
+  <text x="60" y="369" class="d-mono">4. paperpile</text>
+  <text x="158" y="369" class="d-sub">Final manual fallback when automated tiers exhaust (settled as manual)</text>
+  <text x="60" y="388" class="d-title">Crash recovery:</text>
+  <text x="166" y="388" class="d-sub">Downloads &amp; attempts append to .daily-journal.jsonl.</text>
+  <text x="60" y="405" class="d-sub">On restart, PaperTables.load() replays valid rows into the next save.</text>
+
+  <!-- Right detail box: Asset verification & deferred policy -->
+  <rect x="596" y="236" width="356" height="194" rx="8" class="d-panel-curation"/>
+  <text x="612" y="258" class="d-title">Asset verification &amp; deferred policy</text>
+
+  <rect x="612" y="272" width="324" height="66" rx="6" class="d-box-curation"/>
+  <text x="624" y="292" class="d-title">Six-state asset machine</text>
+  <text x="624" y="310" class="d-mono-sub">held | degraded | cataloged_deferred</text>
+  <text x="624" y="327" class="d-mono-sub">declared_unavailable | lost | superseded</text>
+
+  <rect x="612" y="348" width="324" height="68" rx="6" class="d-box-warn"/>
+  <text x="624" y="368" class="d-title">cataloged_deferred rules</text>
+  <text x="624" y="386" class="d-sub">Videos, &gt;10 MiB bulk, or &gt;100 MiB priority supplements</text>
+  <text x="624" y="403" class="d-sub">64 KiB tail Range ZIP peek (priority papers only)</text>
+
+  <!-- Link from step 3 & 4 down to detail boxes -->
+  <path d="M 494 216 L 494 236" class="d-arrow-dashed" marker-end="url(#arrow-routine)"/>
+  <path d="M 684 216 L 684 236" class="d-arrow-dashed" marker-end="url(#arrow-routine)"/>
+
+  <!-- Bottom panel: Weekly routine -->
+  <rect x="14" y="462" width="952" height="134" rx="10" class="d-panel-curation"/>
+  <text x="32" y="486" class="d-panel-title">Weekly author maintenance: labpaper run-weekly</text>
+  <text x="380" y="486" class="d-sub">(uses OpenAlexClient with multi-account rotation &amp; traffic accounting)</text>
+
+  <rect x="28" y="502" width="208" height="78" rx="7" class="d-box-curation"/>
+  <text x="132" y="523" text-anchor="middle" class="d-title">Load active dossiers</text>
+  <text x="132" y="541" text-anchor="middle" class="d-sub">Active Tier-2 authors from</text>
+  <text x="132" y="557" text-anchor="middle" class="d-mono-sub">curated_authors</text>
+  <text x="132" y="572" text-anchor="middle" class="d-sub">+ included/excluded IDs</text>
+
+  <rect x="260" y="502" width="214" height="78" rx="7" class="d-box-ext"/>
+  <text x="367" y="523" text-anchor="middle" class="d-title">Query OpenAlex profiles</text>
+  <text x="367" y="541" text-anchor="middle" class="d-sub">Check canonical author IDs,</text>
+  <text x="367" y="557" text-anchor="middle" class="d-sub">ORCID search, and recent</text>
+  <text x="367" y="572" text-anchor="middle" class="d-sub">works on excluded IDs</text>
+
+  <rect x="498" y="502" width="222" height="78" rx="7" class="d-box-warn"/>
+  <text x="609" y="523" text-anchor="middle" class="d-title">SweepReport alerts</text>
+  <text x="609" y="541" text-anchor="middle" class="d-sub">Merged IDs &amp; deleted IDs</text>
+  <text x="609" y="557" text-anchor="middle" class="d-sub">Untracked ORCID splinters</text>
+  <text x="609" y="572" text-anchor="middle" class="d-sub">Reclamation candidates</text>
+
+  <rect x="744" y="502" width="208" height="78" rx="7" class="d-box-store"/>
+  <text x="848" y="523" text-anchor="middle" class="d-title">Optional merge rewrite</text>
+  <text x="848" y="541" text-anchor="middle" class="d-mono-sub">--apply-merges</text>
+  <text x="848" y="557" text-anchor="middle" class="d-sub">Rewrites curated_author_links</text>
+  <text x="848" y="572" text-anchor="middle" class="d-sub">under lock &amp; commits release</text>
+
+  <path d="M 236 541 L 260 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 474 541 L 498 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 720 541 L 744 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+</svg>
+
+<figcaption>Five-step daily acquisition and curation pipeline plus the weekly Tier-2 author maintenance sweep.</figcaption>
+</figure>
+
+<h3 id="daily-pipeline-labpaper-run-daily">Daily pipeline (<code>labpaper run-daily</code>)<a class="headerlink" href="#daily-pipeline-labpaper-run-daily" title="Permanent link">&para;</a></h3>
+<p><code>StoreLifecycle.run_daily_pipeline()</code> holds <code>.lock</code>, loads <code>.daily-journal.jsonl</code>, and runs
+five steps in order:</p>
+<ol>
+<li><strong>Enrich metadata (<code>enrich_metadata</code>).</strong> Looks up pending papers in PubMed and OpenAlex,
+   processing priority papers first. Rekeys papers forward (<code>local:</code> to DOI to PMID) when new
+   IDs appear and writes Tier-1 author bylines at zero extra API cost.</li>
+<li><strong>Poll Tier-2 authors (<code>poll_tier2_daily</code>).</strong> Fetches recent works for followed lab
+   authors from OpenAlex. Each work passes through the homonym guard, which checks raw
+   paper-level ORCID assertions and dated career institution lineages. Clear matches enter
+   the store as priority papers, clear mismatches are skipped, and ambiguous works go to
+   human review.</li>
+<li><strong>Run daily PDF pass (<code>daily_pass</code>).</strong> Walks the acquisition ladder (<code>pmc</code>, then
+   <code>openalex</code>, then <code>host</code>, then <code>paperpile</code>). A 365-day embargo holds paid quota and manual
+   tiers on recent papers so free PMC S3 routes try first. Every download and attempt appends
+   to <code>.daily-journal.jsonl</code> before the release commits, so an interrupted run resumes
+   cleanly. Downloaded PDFs go through shared verification, falling back gracefully when the
+   optional <code>[pdf]</code> extra is not installed.</li>
+<li><strong>Fetch priority assets (<code>run_priority_assets</code>).</strong> Runs publisher routes (eLife, PLOS,
+   bioRxiv) and DataCite routes (Zenodo, Figshare, Dryad) for priority papers with open
+   items. It expands ZIP and PDF bundles, upgrades degraded figures at 300 DPI, and verifies
+   every file into one of six states (<code>held</code>, <code>degraded</code>, <code>cataloged_deferred</code>,
+   <code>declared_unavailable</code>, <code>lost</code>, or <code>superseded</code>). Videos and oversized supplements (above
+   10 MiB for bulk papers, or above 100 MiB for priority papers) are indexed as
+   <code>cataloged_deferred</code>. For oversized <code>.zip</code> files on priority papers only, a 64 KiB tail
+   <code>Range</code> request lists archive members without downloading the full file.</li>
+<li><strong>Save, status, and optional compaction.</strong> Settles paper states, saves a new local
+   release, optionally runs cloud compaction when <code>--compact-bucket</code> is passed, and writes
+   <code>current/status.json</code>. If any step raises an error, the pipeline records the error in
+   <code>status.json</code> and sends a Feishu webhook alert when configured.</li>
+</ol>
+<h3 id="weekly-author-sweep-labpaper-run-weekly">Weekly author sweep (<code>labpaper run-weekly</code>)<a class="headerlink" href="#weekly-author-sweep-labpaper-run-weekly" title="Permanent link">&para;</a></h3>
+<p><code>StoreLifecycle.run_weekly_author_sweep()</code> checks every active Tier-2 author dossier against
+OpenAlex through <code>OpenAlexClient</code>. It reports merged author IDs, deleted IDs, untracked
+ORCID splinters, and reclamation candidates (papers possibly taken by an excluded homonym
+ID). Passing <code>--apply-merges</code> rewrites merged IDs in <code>curated_author_links</code> under lock and
+commits a new release.</p>
+<h2 id="codebase-subpackage-map">Codebase subpackage map<a class="headerlink" href="#codebase-subpackage-map" title="Permanent link">&para;</a></h2>
+<p><code>src/labpaper/</code> is organized into seven domain subpackages plus three small root modules.</p>
+<figure class="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" role="img" aria-labelledby="title-pkg desc-pkg">
+  <title id="title-pkg">Codebase subpackage map</title>
+  <desc id="desc-pkg">Architecture of the labpaper Python package: lazy top-level exports, seven domain subpackages (cli, read, acquire, curation, authors, sync, store), and three root modules (errors, keys, links), highlighting the lean read-only path and strict CLI isolation.</desc>
+  <defs>
+    <marker id="arrow-pkg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-pkg-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Top row: Lazy root facade + isolated CLI subpackage -->
+  <rect x="14" y="14" width="494" height="72" rx="8" class="d-box-store"/>
+  <text x="32" y="38" class="d-panel-title">labpaper/__init__.py (lazy top-level exports)</text>
+  <text x="32" y="57" class="d-sub">Resolves public symbols on demand via __getattr__ so import labpaper</text>
+  <text x="32" y="73" class="d-sub">never pulls typer, google-cloud-storage, or optional [pdf] dependencies.</text>
+
+  <rect x="526" y="14" width="440" height="72" rx="8" class="d-panel-cli"/>
+  <text x="544" y="36" class="d-panel-title">cli/ (isolated; only subpackage using typer)</text>
+  <text x="544" y="55" class="d-mono-sub">common  read  sync  upload  curate  authors  schedule</text>
+  <text x="544" y="73" class="d-sub">Shared GCS flags: --bucket, --prefix, --credentials, --project</text>
+
+  <!-- Middle-left highlighted lane: Lean read-only path -->
+  <rect x="14" y="110" width="222" height="226" rx="10" class="d-panel-consumer"/>
+  <text x="30" y="133" class="d-panel-title">Lean read-only path</text>
+  <text x="30" y="150" class="d-sub">seqforge, LIMS, align-rna</text>
+
+  <rect x="28" y="164" width="194" height="114" rx="7" class="d-box-consumer"/>
+  <text x="125" y="185" text-anchor="middle" class="d-panel-title">read/</text>
+  <text x="125" y="205" text-anchor="middle" class="d-mono-sub">reader.py</text>
+  <text x="125" y="222" text-anchor="middle" class="d-mono-sub">text.py (lazy pymupdf)</text>
+  <text x="125" y="239" text-anchor="middle" class="d-mono-sub">subset.py</text>
+  <text x="125" y="261" text-anchor="middle" class="d-sub">Zero typer, zero GCS</text>
+
+  <text x="125" y="302" text-anchor="middle" class="d-sub">Depends only on</text>
+  <text x="125" y="319" text-anchor="middle" class="d-mono-sub">store/ + keys + errors</text>
+
+  <!-- Middle-right: Domain workflow subpackages -->
+  <rect x="254" y="110" width="712" height="226" rx="10" class="d-panel"/>
+  <text x="272" y="133" class="d-panel-title">Domain workflow &amp; cloud sync subpackages</text>
+
+  <!-- acquire/ -->
+  <rect x="270" y="148" width="166" height="174" rx="7" class="d-box-ext"/>
+  <text x="353" y="169" text-anchor="middle" class="d-panel-title">acquire/</text>
+  <text x="353" y="188" text-anchor="middle" class="d-mono-sub">http (PacedClient)</text>
+  <text x="353" y="204" text-anchor="middle" class="d-mono-sub">pubmed  openalex</text>
+  <text x="353" y="220" text-anchor="middle" class="d-mono-sub">ladder  pmc  daily</text>
+  <text x="353" y="236" text-anchor="middle" class="d-mono-sub">publishers</text>
+  <text x="353" y="252" text-anchor="middle" class="d-mono-sub">repositories</text>
+  <text x="353" y="268" text-anchor="middle" class="d-mono-sub">orchestrate</text>
+  <text x="353" y="284" text-anchor="middle" class="d-mono-sub">lifecycle</text>
+  <text x="353" y="308" text-anchor="middle" class="d-sub">All HTTP via PacedClient</text>
+
+  <!-- curation/ -->
+  <rect x="448" y="148" width="156" height="174" rx="7" class="d-box-curation"/>
+  <text x="526" y="169" text-anchor="middle" class="d-panel-title">curation/</text>
+  <text x="526" y="190" text-anchor="middle" class="d-mono-sub">curation.py</text>
+  <text x="526" y="208" text-anchor="middle" class="d-mono-sub">verify.py</text>
+  <text x="526" y="226" text-anchor="middle" class="d-mono-sub">assets.py</text>
+  <text x="526" y="244" text-anchor="middle" class="d-mono-sub">upload.py</text>
+  <text x="526" y="272" text-anchor="middle" class="d-sub">Deferred cap policy,</text>
+  <text x="526" y="288" text-anchor="middle" class="d-sub">bundle expand, 300-DPI,</text>
+  <text x="526" y="304" text-anchor="middle" class="d-sub">lazy [pdf] checks</text>
+
+  <!-- authors/ -->
+  <rect x="616" y="148" width="156" height="174" rx="7" class="d-box-curation"/>
+  <text x="694" y="169" text-anchor="middle" class="d-panel-title">authors/</text>
+  <text x="694" y="190" text-anchor="middle" class="d-mono-sub">tier1.py</text>
+  <text x="694" y="208" text-anchor="middle" class="d-mono-sub">guard.py (pure)</text>
+  <text x="694" y="226" text-anchor="middle" class="d-mono-sub">monitor.py</text>
+  <text x="694" y="244" text-anchor="middle" class="d-mono-sub">onboard.py</text>
+  <text x="694" y="272" text-anchor="middle" class="d-sub">Zero-I/O homonym</text>
+  <text x="694" y="288" text-anchor="middle" class="d-sub">guard; OpenAlexClient</text>
+  <text x="694" y="304" text-anchor="middle" class="d-sub">for daily/weekly sync</text>
+
+  <!-- sync/ -->
+  <rect x="784" y="148" width="168" height="174" rx="7" class="d-box-cloud"/>
+  <text x="868" y="169" text-anchor="middle" class="d-panel-title">sync/</text>
+  <text x="868" y="188" text-anchor="middle" class="d-mono-sub">gcs.py  inbox.py</text>
+  <text x="868" y="206" text-anchor="middle" class="d-mono-sub">compactor.py</text>
+  <text x="868" y="224" text-anchor="middle" class="d-mono-sub">hpc.py  lims.py</text>
+  <text x="868" y="242" text-anchor="middle" class="d-mono-sub">status.py</text>
+  <text x="868" y="260" text-anchor="middle" class="d-mono-sub">migrate.py</text>
+  <text x="868" y="288" text-anchor="middle" class="d-sub">Streaming GcsBackend,</text>
+  <text x="868" y="304" text-anchor="middle" class="d-sub">CAS inbox &amp; LimsClient</text>
+
+  <!-- Foundation layer: store/ -->
+  <rect x="14" y="362" width="952" height="72" rx="8" class="d-box-store"/>
+  <text x="32" y="385" class="d-panel-title">store/  (canonical store foundation)</text>
+  <text x="32" y="405" class="d-mono-sub">layout.py    lock.py    schemas.py    release.py    tables.py    catalog.py    tiny.py</text>
+  <text x="32" y="423" class="d-sub">Owns path confinement, zstd codecs, 14 Arrow schemas, ReleaseHead, DOI-alias index, priority flag rule, PaperTables, and SQLite FTS5 catalog</text>
+
+  <!-- Bottom layer: Three root primitives -->
+  <rect x="14" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="167" y="476" text-anchor="middle" class="d-panel-title">errors.py</text>
+  <text x="167" y="495" text-anchor="middle" class="d-sub">LabPaperError &amp; all public subclasses</text>
+  <text x="167" y="512" text-anchor="middle" class="d-sub">(GCS, Rclone, delete guard, PDF, migration)</text>
+
+  <rect x="337" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="490" y="476" text-anchor="middle" class="d-panel-title">keys.py</text>
+  <text x="490" y="495" text-anchor="middle" class="d-sub">paper_key, norm_doi, normalize_orcid,</text>
+  <text x="490" y="512" text-anchor="middle" class="d-sub">new_local_key, paper_dir, stored_name</text>
+
+  <rect x="660" y="454" width="306" height="72" rx="8" class="d-box"/>
+  <text x="813" y="476" text-anchor="middle" class="d-panel-title">links.py</text>
+  <text x="813" y="495" text-anchor="middle" class="d-sub">LinkFeed, AccessionLinkFeed, FileLinkFeed</text>
+  <text x="813" y="512" text-anchor="middle" class="d-sub">Used by acquire/ and cli/ (never imports labdata)</text>
+
+  <!-- Dependency arrows -->
+  <!-- cli -> domains & read (routed cleanly in the gap between y=86 and y=110) -->
+  <path d="M 746 86 L 746 110" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 580 86 L 580 98 L 125 98 L 125 110" class="d-arrow-dashed" marker-end="url(#arrow-pkg)"/>
+  <!-- read -> store -->
+  <path d="M 125 336 L 125 362" class="d-arrow-accent" marker-end="url(#arrow-pkg-accent)"/>
+  <!-- workflow subpackages -> store -->
+  <path d="M 353 336 L 353 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 526 336 L 526 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 694 336 L 694 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 868 336 L 868 362" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <!-- store -> errors & keys -->
+  <path d="M 240 434 L 240 454" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <path d="M 490 434 L 490 454" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+  <!-- keys -> errors -->
+  <path d="M 337 490 L 320 490" class="d-arrow" marker-end="url(#arrow-pkg)"/>
+</svg>
+
+<figcaption>Package layout showing the lazy root exports, seven domain subpackages, three root modules, lean read-only path, and strict CLI isolation.</figcaption>
+</figure>
+
+<p>Four boundaries keep the package lean and safe for downstream tools:</p>
+<ul>
+<li><strong>Lazy top-level imports.</strong> <code>labpaper/__init__.py</code> resolves public names on demand via
+  <code>__getattr__</code>. Importing <code>labpaper</code> does not load <code>typer</code>, <code>google-cloud-storage</code>, or
+  <code>pymupdf</code>.</li>
+<li><strong>Lean read-only path.</strong> <code>read/</code> depends only on <code>store/</code>, <code>keys</code>, and <code>errors</code>. Tools
+  such as <code>seqforge</code> and <code>liulab-lims</code> can read releases, extract JATS text, and export
+  subsets without installing CLI or cloud packages.</li>
+<li><strong>Optional <code>[pdf]</code> extra.</strong> <code>pymupdf</code> and <code>pillow</code> stay inside lazy function imports in
+  <code>read/text.py</code>, <code>curation/verify.py</code>, and <code>curation/assets.py</code>. Lean installs never pull
+  them.</li>
+<li><strong>Strict CLI isolation and zero <code>labdata</code> import.</strong> All Typer commands live under <code>cli/</code>
+  and share one GCS option factory. <code>links.py</code> defines <code>LinkFeed</code> and <code>FileLinkFeed</code> so
+  <code>labpaper</code> never imports <code>labdata</code>.</li>
+</ul>
+<p>See the <a href="../api/">API reference</a> for the public functions and classes in each subpackage.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":[],"search":"../assets/javascripts/workers/search.7d14d953.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.49251538.min.js"></script>
+      
+    
+  </body>
+</html>

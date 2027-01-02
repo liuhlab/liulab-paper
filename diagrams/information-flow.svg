@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 560" role="img" aria-labelledby="title-flow desc-flow">
+  <title id="title-flow">End-to-end information flow</title>
+  <desc id="desc-flow">Flow of paper links, metadata, article files, and curation edits from external databases through a local store and the GCS single-compactor split-plane to LIMS, offline HPC clusters, and PaperReader.</desc>
+  <defs>
+    <marker id="arrow-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-flow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Column 1: External databases -->
+  <rect x="14" y="16" width="206" height="444" rx="10" class="d-panel-ext"/>
+  <text x="117" y="38" text-anchor="middle" class="d-panel-title">1. External databases</text>
+
+  <rect x="28" y="54" width="178" height="72" rx="7" class="d-box-ext"/>
+  <text x="117" y="75" text-anchor="middle" class="d-title">Link feed</text>
+  <text x="117" y="93" text-anchor="middle" class="d-sub">GEO &amp; SRA links</text>
+  <text x="117" y="109" text-anchor="middle" class="d-sub">JSONL or TSV via FileLinkFeed</text>
+
+  <rect x="28" y="142" width="178" height="82" rx="7" class="d-box-ext"/>
+  <text x="117" y="163" text-anchor="middle" class="d-title">PubMed &amp; PMC S3</text>
+  <text x="117" y="181" text-anchor="middle" class="d-sub">E-utilities XML metadata</text>
+  <text x="117" y="197" text-anchor="middle" class="d-sub">Open-access JATS XML,</text>
+  <text x="117" y="213" text-anchor="middle" class="d-sub">PDFs, figures, supplements</text>
+
+  <rect x="28" y="240" width="178" height="82" rx="7" class="d-box-ext"/>
+  <text x="117" y="261" text-anchor="middle" class="d-title">OpenAlex &amp; ORCID</text>
+  <text x="117" y="279" text-anchor="middle" class="d-sub">Works, PDFs, host URLs</text>
+  <text x="117" y="295" text-anchor="middle" class="d-sub">Tier-1 bylines &amp; Tier-2</text>
+  <text x="117" y="311" text-anchor="middle" class="d-sub">author timelines</text>
+
+  <rect x="28" y="338" width="178" height="106" rx="7" class="d-box-ext"/>
+  <text x="117" y="360" text-anchor="middle" class="d-title">Publishers &amp; DataCite</text>
+  <text x="117" y="379" text-anchor="middle" class="d-sub">eLife, PLOS, bioRxiv</text>
+  <text x="117" y="397" text-anchor="middle" class="d-sub">Zenodo, Figshare, Dryad</text>
+  <text x="117" y="415" text-anchor="middle" class="d-sub">Priority figures &amp; datasets</text>
+  <text x="117" y="431" text-anchor="middle" class="d-sub">via PacedClient</text>
+
+  <!-- Column 2: Local store -->
+  <rect x="256" y="16" width="206" height="444" rx="10" class="d-panel-store"/>
+  <text x="359" y="38" text-anchor="middle" class="d-panel-title">2. Local store</text>
+
+  <rect x="270" y="54" width="178" height="84" rx="7" class="d-box-store"/>
+  <text x="359" y="75" text-anchor="middle" class="d-title">StoreLifecycle</text>
+  <text x="359" y="93" text-anchor="middle" class="d-sub">Cross-host .lock +</text>
+  <text x="359" y="109" text-anchor="middle" class="d-sub">.daily-journal.jsonl replay</text>
+  <text x="359" y="125" text-anchor="middle" class="d-sub">sync-links, pmc, daily</text>
+
+  <rect x="270" y="154" width="178" height="92" rx="7" class="d-box-store"/>
+  <text x="359" y="175" text-anchor="middle" class="d-title">PaperTables &amp; Release</text>
+  <text x="359" y="193" text-anchor="middle" class="d-sub">12 canonical Parquets +</text>
+  <text x="359" y="209" text-anchor="middle" class="d-sub">manifest.parquet digests</text>
+  <text x="359" y="225" text-anchor="middle" class="d-sub">current/head.json pointer</text>
+  <text x="359" y="241" text-anchor="middle" class="d-sub">Optional catalog.sqlite</text>
+
+  <rect x="270" y="262" width="178" height="84" rx="7" class="d-box-store"/>
+  <text x="359" y="283" text-anchor="middle" class="d-title">papers/ archive</text>
+  <text x="359" y="301" text-anchor="middle" class="d-sub">Verified XML, PDF, figures,</text>
+  <text x="359" y="317" text-anchor="middle" class="d-sub">and supplements</text>
+  <text x="359" y="333" text-anchor="middle" class="d-sub">zstd text/XML; raw PDF/img</text>
+
+  <rect x="270" y="362" width="178" height="82" rx="7" class="d-box-curation"/>
+  <text x="359" y="383" text-anchor="middle" class="d-title">Curation &amp; uploads</text>
+  <text x="359" y="401" text-anchor="middle" class="d-sub">curate add/promote/demote</text>
+  <text x="359" y="417" text-anchor="middle" class="d-sub">authors approve/retire</text>
+  <text x="359" y="433" text-anchor="middle" class="d-sub">ingest-upload verification</text>
+
+  <!-- Column 3: GCS single-compactor split-plane -->
+  <rect x="498" y="16" width="212" height="444" rx="10" class="d-panel-cloud"/>
+  <text x="604" y="38" text-anchor="middle" class="d-panel-title">3. GCS split-plane</text>
+
+  <rect x="512" y="54" width="184" height="86" rx="7" class="d-box-cloud"/>
+  <text x="604" y="74" text-anchor="middle" class="d-title">Inbox batch</text>
+  <text x="604" y="92" text-anchor="middle" class="d-mono-sub">inbox/&lt;site&gt;/&lt;batch&gt;/</text>
+  <text x="604" y="109" text-anchor="middle" class="d-sub">delta.jsonl + payload/</text>
+  <text x="604" y="125" text-anchor="middle" class="d-sub">_READY.json (CAS create)</text>
+
+  <rect x="512" y="162" width="184" height="96" rx="7" class="d-box-cloud"/>
+  <text x="604" y="183" text-anchor="middle" class="d-title">Single Compactor</text>
+  <text x="604" y="201" text-anchor="middle" class="d-sub">Merges ready batches</text>
+  <text x="604" y="217" text-anchor="middle" class="d-sub">Role order: human/lims &gt; bot</text>
+  <text x="604" y="233" text-anchor="middle" class="d-sub">UTC LWW + 5% delete guard</text>
+  <text x="604" y="249" text-anchor="middle" class="d-sub">Writes _COMPACTED.json</text>
+
+  <rect x="512" y="280" width="184" height="94" rx="7" class="d-box-cloud"/>
+  <text x="604" y="301" text-anchor="middle" class="d-title">Canonical Release</text>
+  <text x="604" y="319" text-anchor="middle" class="d-mono-sub">releases/&lt;id&gt;/</text>
+  <text x="604" y="336" text-anchor="middle" class="d-sub">12 Parquets + manifest +</text>
+  <text x="604" y="352" text-anchor="middle" class="d-sub">catalog.sqlite (11 FTS5)</text>
+  <text x="604" y="368" text-anchor="middle" class="d-sub">head.json (ifGenerationMatch)</text>
+
+  <rect x="512" y="388" width="184" height="56" rx="7" class="d-box-cloud"/>
+  <text x="604" y="409" text-anchor="middle" class="d-title">GCS papers/ archive</text>
+  <text x="604" y="428" text-anchor="middle" class="d-sub">Streamed copy (no rclone sync)</text>
+
+  <!-- Column 4: Consumers -->
+  <rect x="746" y="16" width="220" height="444" rx="10" class="d-panel-consumer"/>
+  <text x="856" y="38" text-anchor="middle" class="d-panel-title">4. Downstream sites</text>
+
+  <rect x="760" y="54" width="192" height="114" rx="7" class="d-box-consumer"/>
+  <text x="856" y="75" text-anchor="middle" class="d-title">LIMS VM (metadata-only)</text>
+  <text x="856" y="93" text-anchor="middle" class="d-sub">LimsClient polls head.json</text>
+  <text x="856" y="109" text-anchor="middle" class="d-sub">Swaps local catalog.sqlite</text>
+  <text x="856" y="125" text-anchor="middle" class="d-sub">Mints V4 signed URLs &amp;</text>
+  <text x="856" y="141" text-anchor="middle" class="d-sub">streams small .zst assets</text>
+  <text x="856" y="157" text-anchor="middle" class="d-sub">Writes curation batches back</text>
+
+  <rect x="760" y="186" width="192" height="122" rx="7" class="d-box-consumer"/>
+  <text x="856" y="207" text-anchor="middle" class="d-title">Offline HPC cluster</text>
+  <text x="856" y="225" text-anchor="middle" class="d-sub">3-phase split-plane sync:</text>
+  <text x="856" y="243" text-anchor="middle" class="d-sub">1. Login: pull-delta to stage</text>
+  <text x="856" y="261" text-anchor="middle" class="d-sub">2. Compute: apply offline</text>
+  <text x="856" y="279" text-anchor="middle" class="d-sub">3. Login: push-batch to inbox</text>
+  <text x="856" y="297" text-anchor="middle" class="d-sub">Checks 5% delete guard</text>
+
+  <rect x="760" y="326" width="192" height="118" rx="7" class="d-box-consumer"/>
+  <text x="856" y="347" text-anchor="middle" class="d-title">PaperReader &amp; subsets</text>
+  <text x="856" y="365" text-anchor="middle" class="d-sub">Pinned release reads via</text>
+  <text x="856" y="381" text-anchor="middle" class="d-sub">catalog.sqlite or Parquet</text>
+  <text x="856" y="399" text-anchor="middle" class="d-sub">JATS / lazy PDF sections</text>
+  <text x="856" y="417" text-anchor="middle" class="d-sub">export_subset for seqforge</text>
+  <text x="856" y="433" text-anchor="middle" class="d-sub">&amp; portable study bundles</text>
+
+  <!-- Primary flow arrows between columns -->
+  <path d="M 220 96 L 256 96" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 200 L 256 200" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 304 L 256 304" class="d-arrow" marker-end="url(#arrow-flow)"/>
+  <path d="M 220 392 L 256 392" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Local store to GCS inbox -->
+  <path d="M 462 96 L 498 96" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <text x="480" y="88" text-anchor="middle" class="d-edge-label">batch</text>
+  <path d="M 448 403 L 480 403 L 480 112 L 512 112" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Internal GCS flow -->
+  <path d="M 604 140 L 604 162" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 604 258 L 604 280" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 604 374 L 604 388" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- GCS to downstream consumers -->
+  <path d="M 696 312 L 728 312 L 728 112 L 760 112" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 696 328 L 734 328 L 734 246 L 760 246" class="d-arrow-accent" marker-end="url(#arrow-flow-accent)"/>
+  <path d="M 696 416 L 740 416 L 740 385 L 760 385" class="d-arrow" marker-end="url(#arrow-flow)"/>
+
+  <!-- Feedback lane at bottom: LIMS & HPC writeback to GCS inbox -->
+  <rect x="14" y="476" width="952" height="70" rx="8" class="d-panel-dashed"/>
+  <text x="32" y="498" class="d-title">Write-back path (producer sites never overwrite releases directly)</text>
+  <text x="32" y="518" class="d-sub">LIMS uploads, manual curation edits, and offline HPC compute results all write append-only inbox batches with _READY.json.</text>
+  <text x="32" y="534" class="d-sub">Only the single Compactor merges ready batches into the next immutable release and flips current/head.json.</text>
+
+  <!-- Feedback dashed arrow from Column 4 back to GCS inbox -->
+  <path d="M 952 154 L 970 154 L 970 468 L 488 468 L 488 78 L 512 78" class="d-arrow-dashed" marker-end="url(#arrow-flow)"/>
+  <path d="M 952 276 L 970 276" class="d-arrow-dashed"/>
+</svg>

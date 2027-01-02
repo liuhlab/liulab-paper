@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 610" role="img" aria-labelledby="title-routine desc-routine">
+  <title id="title-routine">Paper store daily and weekly routine</title>
+  <desc id="desc-routine">Five-step daily acquisition and curation pipeline (enrich metadata, Tier-2 author poll with homonym guard, daily PDF pass with acquisition ladder and 365-day embargo, priority asset curation, and status or compaction), plus the weekly Tier-2 author maintenance sweep.</desc>
+  <defs>
+    <marker id="arrow-routine" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead"/>
+    </marker>
+    <marker id="arrow-routine-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="d-arrowhead-accent"/>
+    </marker>
+  </defs>
+
+  <!-- Top panel: Daily routine -->
+  <rect x="14" y="14" width="952" height="432" rx="10" class="d-panel-store"/>
+  <text x="32" y="38" class="d-panel-title">Daily routine: labpaper run-daily</text>
+  <text x="278" y="38" class="d-sub">(runs under cross-host .lock with .daily-journal.jsonl crash replay)</text>
+
+  <!-- Step 1 -->
+  <rect x="28" y="54" width="174" height="162" rx="7" class="d-box-ext"/>
+  <text x="115" y="75" text-anchor="middle" class="d-title">1. Enrich metadata</text>
+  <text x="115" y="92" text-anchor="middle" class="d-mono-sub">enrich_metadata</text>
+  <text x="115" y="114" text-anchor="middle" class="d-sub">PubMed &amp; OpenAlex</text>
+  <text x="115" y="130" text-anchor="middle" class="d-sub">Priority papers first</text>
+  <text x="115" y="148" text-anchor="middle" class="d-sub">Forward rekey:</text>
+  <text x="115" y="164" text-anchor="middle" class="d-mono-sub">local: -&gt; DOI -&gt; PMID</text>
+  <text x="115" y="184" text-anchor="middle" class="d-sub">Ingests Tier-1 bylines</text>
+  <text x="115" y="200" text-anchor="middle" class="d-sub">(zero extra API calls)</text>
+
+  <!-- Step 2 -->
+  <rect x="216" y="54" width="176" height="162" rx="7" class="d-box-curation"/>
+  <text x="304" y="75" text-anchor="middle" class="d-title">2. Tier-2 author poll</text>
+  <text x="304" y="92" text-anchor="middle" class="d-mono-sub">poll_tier2_daily</text>
+  <text x="304" y="114" text-anchor="middle" class="d-sub">Batch OpenAlex query</text>
+  <text x="304" y="130" text-anchor="middle" class="d-sub">(default 60-day window)</text>
+  <text x="304" y="150" text-anchor="middle" class="d-title">Homonym guard</text>
+  <text x="304" y="168" text-anchor="middle" class="d-sub">Raw ORCID + dated</text>
+  <text x="304" y="184" text-anchor="middle" class="d-sub">career lineage check</text>
+  <text x="304" y="202" text-anchor="middle" class="d-sub">pass | exclude | review</text>
+
+  <!-- Step 3 -->
+  <rect x="406" y="54" width="176" height="162" rx="7" class="d-box-store"/>
+  <text x="494" y="75" text-anchor="middle" class="d-title">3. Daily PDF pass</text>
+  <text x="494" y="92" text-anchor="middle" class="d-mono-sub">daily_pass</text>
+  <text x="494" y="114" text-anchor="middle" class="d-sub">Walks acquisition ladder</text>
+  <text x="494" y="130" text-anchor="middle" class="d-sub">Respects per-account</text>
+  <text x="494" y="146" text-anchor="middle" class="d-sub">daily OpenAlex quota</text>
+  <text x="494" y="166" text-anchor="middle" class="d-sub">Appends every fetch to</text>
+  <text x="494" y="182" text-anchor="middle" class="d-mono-sub">.daily-journal.jsonl</text>
+  <text x="494" y="200" text-anchor="middle" class="d-sub">Verifies PDFs (lazy [pdf])</text>
+
+  <!-- Step 4 -->
+  <rect x="596" y="54" width="176" height="162" rx="7" class="d-box-curation"/>
+  <text x="684" y="75" text-anchor="middle" class="d-title">4. Priority assets</text>
+  <text x="684" y="92" text-anchor="middle" class="d-mono-sub">run_priority_assets</text>
+  <text x="684" y="114" text-anchor="middle" class="d-sub">eLife, PLOS, bioRxiv</text>
+  <text x="684" y="130" text-anchor="middle" class="d-sub">Zenodo, Figshare, Dryad</text>
+  <text x="684" y="148" text-anchor="middle" class="d-sub">Expands bundles &amp;</text>
+  <text x="684" y="164" text-anchor="middle" class="d-sub">300-DPI figure upgrade</text>
+  <text x="684" y="184" text-anchor="middle" class="d-sub">Verifies images/PDFs;</text>
+  <text x="684" y="200" text-anchor="middle" class="d-sub">defers oversized files</text>
+
+  <!-- Step 5 -->
+  <rect x="786" y="54" width="166" height="162" rx="7" class="d-box-cloud"/>
+  <text x="869" y="75" text-anchor="middle" class="d-title">5. Save &amp; status</text>
+  <text x="869" y="92" text-anchor="middle" class="d-mono-sub">settle + save</text>
+  <text x="869" y="114" text-anchor="middle" class="d-sub">Commits immutable</text>
+  <text x="869" y="130" text-anchor="middle" class="d-sub">release snapshot</text>
+  <text x="869" y="148" text-anchor="middle" class="d-sub">Optional GCS compact</text>
+  <text x="869" y="166" text-anchor="middle" class="d-sub">Writes status.json</text>
+  <text x="869" y="184" text-anchor="middle" class="d-sub">Feishu webhook alert</text>
+  <text x="869" y="200" text-anchor="middle" class="d-sub">on any failed step</text>
+
+  <!-- Step connectors -->
+  <path d="M 202 135 L 216 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 392 135 L 406 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 582 135 L 596 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+  <path d="M 772 135 L 786 135" class="d-arrow-accent" marker-end="url(#arrow-routine-accent)"/>
+
+  <!-- Detail row inside Daily panel: Acquisition ladder (left) + Deferred & Verification policy (right) -->
+  <rect x="28" y="236" width="554" height="194" rx="8" class="d-panel"/>
+  <text x="44" y="258" class="d-title">Acquisition ladder (ordered full-text tiers)</text>
+
+  <rect x="44" y="272" width="108" height="62" rx="6" class="d-box-consumer"/>
+  <text x="98" y="293" text-anchor="middle" class="d-mono">1. pmc</text>
+  <text x="98" y="311" text-anchor="middle" class="d-sub">Free S3 XML,</text>
+  <text x="98" y="325" text-anchor="middle" class="d-sub">PDF &amp; figures</text>
+
+  <rect x="172" y="272" width="122" height="62" rx="6" class="d-box-warn"/>
+  <text x="233" y="293" text-anchor="middle" class="d-title">365-day embargo</text>
+  <text x="233" y="311" text-anchor="middle" class="d-sub">Holds paid &amp; manual</text>
+  <text x="233" y="325" text-anchor="middle" class="d-sub">tiers for PMC first</text>
+
+  <rect x="314" y="272" width="118" height="62" rx="6" class="d-box-ext"/>
+  <text x="373" y="293" text-anchor="middle" class="d-mono">2. openalex</text>
+  <text x="373" y="311" text-anchor="middle" class="d-sub">Multi-account</text>
+  <text x="373" y="325" text-anchor="middle" class="d-sub">quota PDFs</text>
+
+  <rect x="452" y="272" width="114" height="62" rx="6" class="d-box-store"/>
+  <text x="509" y="293" text-anchor="middle" class="d-mono">3. host</text>
+  <text x="509" y="311" text-anchor="middle" class="d-sub">Direct open</text>
+  <text x="509" y="325" text-anchor="middle" class="d-sub">host PDF URLs</text>
+
+  <path d="M 152 303 L 172 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 294 303 L 314 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 432 303 L 452 303" class="d-arrow" marker-end="url(#arrow-routine)"/>
+
+  <rect x="44" y="348" width="522" height="68" rx="6" class="d-box"/>
+  <text x="60" y="369" class="d-mono">4. paperpile</text>
+  <text x="158" y="369" class="d-sub">Final manual fallback when automated tiers exhaust (settled as manual)</text>
+  <text x="60" y="388" class="d-title">Crash recovery:</text>
+  <text x="166" y="388" class="d-sub">Downloads &amp; attempts append to .daily-journal.jsonl.</text>
+  <text x="60" y="405" class="d-sub">On restart, PaperTables.load() replays valid rows into the next save.</text>
+
+  <!-- Right detail box: Asset verification & deferred policy -->
+  <rect x="596" y="236" width="356" height="194" rx="8" class="d-panel-curation"/>
+  <text x="612" y="258" class="d-title">Asset verification &amp; deferred policy</text>
+
+  <rect x="612" y="272" width="324" height="66" rx="6" class="d-box-curation"/>
+  <text x="624" y="292" class="d-title">Six-state asset machine</text>
+  <text x="624" y="310" class="d-mono-sub">held | degraded | cataloged_deferred</text>
+  <text x="624" y="327" class="d-mono-sub">declared_unavailable | lost | superseded</text>
+
+  <rect x="612" y="348" width="324" height="68" rx="6" class="d-box-warn"/>
+  <text x="624" y="368" class="d-title">cataloged_deferred rules</text>
+  <text x="624" y="386" class="d-sub">Videos, &gt;10 MiB bulk, or &gt;100 MiB priority supplements</text>
+  <text x="624" y="403" class="d-sub">64 KiB tail Range ZIP peek (priority papers only)</text>
+
+  <!-- Link from step 3 & 4 down to detail boxes -->
+  <path d="M 494 216 L 494 236" class="d-arrow-dashed" marker-end="url(#arrow-routine)"/>
+  <path d="M 684 216 L 684 236" class="d-arrow-dashed" marker-end="url(#arrow-routine)"/>
+
+  <!-- Bottom panel: Weekly routine -->
+  <rect x="14" y="462" width="952" height="134" rx="10" class="d-panel-curation"/>
+  <text x="32" y="486" class="d-panel-title">Weekly author maintenance: labpaper run-weekly</text>
+  <text x="380" y="486" class="d-sub">(uses OpenAlexClient with multi-account rotation &amp; traffic accounting)</text>
+
+  <rect x="28" y="502" width="208" height="78" rx="7" class="d-box-curation"/>
+  <text x="132" y="523" text-anchor="middle" class="d-title">Load active dossiers</text>
+  <text x="132" y="541" text-anchor="middle" class="d-sub">Active Tier-2 authors from</text>
+  <text x="132" y="557" text-anchor="middle" class="d-mono-sub">curated_authors</text>
+  <text x="132" y="572" text-anchor="middle" class="d-sub">+ included/excluded IDs</text>
+
+  <rect x="260" y="502" width="214" height="78" rx="7" class="d-box-ext"/>
+  <text x="367" y="523" text-anchor="middle" class="d-title">Query OpenAlex profiles</text>
+  <text x="367" y="541" text-anchor="middle" class="d-sub">Check canonical author IDs,</text>
+  <text x="367" y="557" text-anchor="middle" class="d-sub">ORCID search, and recent</text>
+  <text x="367" y="572" text-anchor="middle" class="d-sub">works on excluded IDs</text>
+
+  <rect x="498" y="502" width="222" height="78" rx="7" class="d-box-warn"/>
+  <text x="609" y="523" text-anchor="middle" class="d-title">SweepReport alerts</text>
+  <text x="609" y="541" text-anchor="middle" class="d-sub">Merged IDs &amp; deleted IDs</text>
+  <text x="609" y="557" text-anchor="middle" class="d-sub">Untracked ORCID splinters</text>
+  <text x="609" y="572" text-anchor="middle" class="d-sub">Reclamation candidates</text>
+
+  <rect x="744" y="502" width="208" height="78" rx="7" class="d-box-store"/>
+  <text x="848" y="523" text-anchor="middle" class="d-title">Optional merge rewrite</text>
+  <text x="848" y="541" text-anchor="middle" class="d-mono-sub">--apply-merges</text>
+  <text x="848" y="557" text-anchor="middle" class="d-sub">Rewrites curated_author_links</text>
+  <text x="848" y="572" text-anchor="middle" class="d-sub">under lock &amp; commits release</text>
+
+  <path d="M 236 541 L 260 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 474 541 L 498 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+  <path d="M 720 541 L 744 541" class="d-arrow" marker-end="url(#arrow-routine)"/>
+</svg>
