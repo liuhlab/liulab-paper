@@ -226,7 +226,7 @@ def run_weekly(
                 apply_merges=apply_merges,
                 actor=actor,
             )
-    except (LabPaperError, FileNotFoundError, ValueError, OSError) as exc:
+    except (LabPaperError, GaveUp, FileNotFoundError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -310,7 +310,7 @@ def sync_pmc(
             StoreLifecycle(store_root, transport=transport, sleep=common.cli_sleep()) as lifecycle,
         ):
             results, release_id = lifecycle.run_pmc_sync(paper_keys=selected)
-    except (LabPaperError, FileNotFoundError, ValueError, OSError) as exc:
+    except (LabPaperError, GaveUp, FileNotFoundError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 

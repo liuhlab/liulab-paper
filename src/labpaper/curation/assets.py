@@ -136,7 +136,8 @@ def classify_supplement_name(name: str) -> str:
     return "supp_data"
 
 
-def _classify_bundle_label(label: str) -> str:
+def classify_bundle_label(label: str) -> str:
+    """Classify a bundle caption or citation label into a logical ``item_type``."""
     low = label.lower()
     if "extended data" in low:
         return "extended_data"
@@ -303,6 +304,7 @@ def record_deferred_asset(
             inspected = tail_range_zip_inspect(
                 url,
                 http_target,
+                known_size=size,
                 limiter=None if client is not None else limiter,
                 timeout=client.timeout if client is not None else timeout,
                 headers=headers,
@@ -625,7 +627,7 @@ def expand_bundle_items(
         for cap in inv.caption_items:
             low = cap.lower()
             if any(hint in low for hint in _BUNDLE_SUPP_HINTS):
-                discovered.append((cap, _classify_bundle_label(cap), "bundle_pdf"))
+                discovered.append((cap, classify_bundle_label(cap), "bundle_pdf"))
     elif magic == "application/zip":
         try:
             with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as zf:

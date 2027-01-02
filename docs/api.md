@@ -229,6 +229,8 @@ registered in `pyproject.toml`.
 
 ::: labpaper.cli.sync.status
 
+::: labpaper.cli.sync.migrate_from_labdata
+
 ::: labpaper.cli.upload.ingest_upload_cmd
 
 ::: labpaper.cli.read.subset

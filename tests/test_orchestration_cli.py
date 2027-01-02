@@ -245,6 +245,66 @@ def test_enrich_metadata_rekeys_ingests_tier1_and_skips_unlinked_local(tmp_path:
         assert unlinked_local not in (call["body"] or b"").decode("utf-8", errors="ignore")
 
 
+def test_enrich_metadata_rekeys_real_pmids_below_100000(tmp_path: Path) -> None:
+    """Real PMIDs < 100,000 resolved via idconv or OpenAlex must not be flagged as placeholders."""
+    init_store(tmp_path)
+    today = dt.date(2026, 6, 1)
+    tables = PaperTables.load(tmp_path, today)
+
+    doi_idconv = "10.1038/classic-idconv-54321"
+    doi_oa = "10.1038/classic-oa-54322"
+    tables.add_paper({"paper": doi_idconv, "doi": doi_idconv, "added": today, "priority": True})
+    tables.add_paper({"paper": doi_oa, "doi": doi_oa, "added": today, "priority": True})
+
+    def handler(
+        method: str, url: str, body: bytes | None, _headers: dict[str, str]
+    ) -> FakeResponse:
+        if "idconv" in url:
+            return json_response(
+                {
+                    "records": [
+                        {"requested-id": doi_idconv, "pmid": "54321", "doi": doi_idconv},
+                        {"requested-id": doi_oa, "errmsg": "not found"},
+                    ]
+                }
+            )
+        if "efetch.fcgi" in url and method == "POST":
+            params = urllib.parse.parse_qs((body or b"").decode("utf-8"))
+            req_ids = set(params.get("id", [""])[0].split(","))
+            recs = []
+            if "54321" in req_ids:
+                recs.append(("54321", None, doi_idconv, "Classic Paper 54321"))
+            if "54322" in req_ids:
+                recs.append(("54322", None, doi_oa, "Classic Paper 54322"))
+            return FakeResponse(_pubmed_xml_for(*recs), status=200)
+        if "api.openalex.org/works" in url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            filt = qs.get("filter", [""])[0]
+            results: list[dict[str, object]] = []
+            if "54321" in filt:
+                results.append(
+                    _oa_work_dict("W54321", pmid="54321", doi=doi_idconv, title="Classic 54321")
+                )
+            if doi_oa in filt:
+                results.append(
+                    _oa_work_dict("W54322", pmid="54322", doi=doi_oa, title="Classic 54322")
+                )
+            return json_response({"meta": {"count": len(results)}, "results": results})
+        return FakeResponse("not found", status=404)
+
+    transport = FakeTransport(handler)
+    pubmed = PubMed(transport, fast_limiter(), sleep=lambda _: None)
+    openalex = OpenAlexClient(transport, fast_limiter(), sleep=lambda _: None)
+
+    result = enrich_metadata(tables, today, pubmed=pubmed, openalex=openalex)
+    assert result.rekeyed == 2
+    assert result.rekeyed_map == {doi_idconv: "54321", doi_oa: "54322"}
+    assert "54321" in tables.papers
+    assert "54322" in tables.papers
+    assert doi_idconv not in tables.papers
+    assert doi_oa not in tables.papers
+
+
 def _make_jpeg_bytes(width: int, height: int) -> bytes:
     from PIL import Image
 
@@ -1222,3 +1282,45 @@ def test_cli_run_daily_failure_writes_status_and_alerts_feishu(
     assert len(feishu_posts) == 1
     body_json = json.loads((feishu_posts[0]["body"] or b"{}").decode("utf-8"))
     assert "alert" in body_json["content"]["text"]
+
+
+def test_cli_http_commands_catch_gaveup_cleanly(tmp_path: Path, monkeypatch: object) -> None:
+    import pytest
+
+    from labpaper.authors.guard import AuthorDossier
+    from labpaper.authors.onboard import approve_author
+    from labpaper.cli import app
+    from labpaper.cli.common import use_cli_factories
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    monkeypatch.delenv("OPENALEX_API_KEYS", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+    store = init_store(tmp_path / "gaveup-store")
+    today = dt.date(2026, 6, 1)
+    tables = PaperTables.load(store, today)
+    tables.add_paper({"paper": "39800001", "pmid": 39800001, "pmcid": "PMC80001", "added": today})
+    approve_author(
+        AuthorDossier(
+            author_id="t2:ada-lovelace",
+            canonical_name="Ada Lovelace",
+            orcids=("0000-0002-1825-0097",),
+            included_openalex_ids=("A5000000001",),
+        ),
+        tables=tables,
+        actor="curator",
+    )
+    tables.save(today)
+
+    # HTTP 400 triggers immediate GaveUp inside PacedClient.request without retry sleeps.
+    bad_transport = FakeTransport(lambda *_args: FakeResponse("bad request", status=400))
+    runner = CliRunner()
+    with use_cli_factories(http_transport=lambda: bad_transport, sleep=lambda _: None):
+        for argv in (
+            ["run-weekly", "--root", str(store)],
+            ["sync-pmc", "--root", str(store)],
+            ["authors", "propose", "Ada Lovelace", "--out", str(tmp_path / "ada.yaml")],
+        ):
+            res = runner.invoke(app, argv)
+            assert res.exit_code == 1, f"{argv}: {res.output}"
+            assert "error:" in res.output, f"{argv}: {res.output}"

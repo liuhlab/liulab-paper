@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from labpaper.acquire.http import PacedClient, RateLimiter, Traffic, Transport
+from labpaper.acquire.http import PacedClient, RateLimiter, Traffic, Transport, paced_request
 from labpaper.acquire.pmc import DB_ACCESSION_HOST_HINTS
-from labpaper.acquire.publishers import RouteResult, _as_dict, _paced_request
+from labpaper.acquire.publishers import RouteResult
 from labpaper.curation.assets import (
     classify_supplement_name,
     expand_bundle_items,
@@ -62,6 +62,10 @@ class DataCiteSupplement:
     relations: tuple[str, ...]
     resource_type: str | None
     url: str | None
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _match_datacite_repository(publisher: str, url: str | None) -> str | None:
@@ -139,7 +143,7 @@ def discover_datacite_supplements(
         {"query": f"relatedIdentifiers.relatedIdentifier:{norm}", "page[size]": "25"}
     )
     url = f"https://api.datacite.org/dois?{query}"
-    res = _paced_request(client, "GET", url)
+    res = paced_request(client, "GET", url)
     if res is None or res.status != 200:
         return []
     try:
@@ -193,7 +197,7 @@ def _list_repository_files(
     entries: list[tuple[str, int, str]] = []
     if repo == "zenodo":
         url = f"https://zenodo.org/api/records/{record_id}"
-        res = _paced_request(client, "GET", url)
+        res = paced_request(client, "GET", url)
         if res is None or res.status != 200:
             return []
         payload: dict[str, Any] = json.loads(res.body.decode("utf-8"))
@@ -208,7 +212,7 @@ def _list_repository_files(
                 entries.append((name, size, dl))
     elif repo == "figshare":
         url = f"https://api.figshare.com/v2/articles/{record_id}"
-        res = _paced_request(client, "GET", url)
+        res = paced_request(client, "GET", url)
         if res is None or res.status != 200:
             return []
         payload = json.loads(res.body.decode("utf-8"))
@@ -223,7 +227,7 @@ def _list_repository_files(
     elif repo == "dryad":
         encoded = urllib.parse.quote(record_id, safe="")
         url = f"https://datadryad.org/api/v2/datasets/{encoded}/files"
-        res = _paced_request(client, "GET", url)
+        res = paced_request(client, "GET", url)
         if res is None or res.status != 200:
             return []
         payload = json.loads(res.body.decode("utf-8"))
@@ -347,7 +351,7 @@ def fetch_repository_supplements(
             deferred += 1
             continue
 
-        file_res = _paced_request(client, "GET", dl_url)
+        file_res = paced_request(client, "GET", dl_url)
         data = file_res.body if (file_res is not None and file_res.status == 200) else b""
         ver = verify_asset(data, fname, "supplement")
         if ver.state == "lost":

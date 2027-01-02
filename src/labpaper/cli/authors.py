@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer
 
-from labpaper.acquire.http import RateLimiter
+from labpaper.acquire.http import GaveUp, RateLimiter
 from labpaper.acquire.openalex import load_accounts
 from labpaper.authors.guard import dump_dossier, load_dossier
 from labpaper.authors.onboard import approve_author, propose_author, retire_curated_author
@@ -66,7 +66,7 @@ def propose_author_cmd(
                 accounts=load_accounts(),
             )
         dump_dossier(dossier, output)
-    except (LabPaperError, ValueError, OSError) as exc:
+    except (LabPaperError, GaveUp, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(str(output))
