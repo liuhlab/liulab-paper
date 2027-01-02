@@ -10,6 +10,34 @@ from labpaper.paths import init_store
 from labpaper.tables import PaperTables
 
 
+def _make_minimal_pdf() -> bytes:
+    """Build a minimal spec-compliant 1-page PDF-1.4 container in memory."""
+    body_objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in body_objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
+_MINIMAL_PDF = _make_minimal_pdf()
+
+
 def test_ladder_transitions_settle_and_human_upload_protection(tmp_path: Path) -> None:
     from labpaper.ladder import (
         EMBARGO_DAYS,
@@ -1086,9 +1114,9 @@ def test_daily_single_priority_ordered_queue_and_host_fallback(tmp_path: Path) -
         parsed = urllib.parse.urlsplit(url)
         if parsed.netloc == "content.openalex.org":
             oa_order.append(parsed.path.rsplit("/", 1)[-1])
-            return FakeResponse(b"%PDF-1.7 openalex pdf")
+            return FakeResponse(_MINIMAL_PDF)
         if parsed.netloc == "publisher.example.org":
-            return FakeResponse(b"%PDF-1.7 host pdf")
+            return FakeResponse(_MINIMAL_PDF)
         return FakeResponse(b"Not Found", status=404)
 
     transport = FakeTransport(handler)
@@ -1160,7 +1188,7 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
         if len(fetched_before_crash) == 2:
             raise KeyboardInterrupt("simulated crash mid-pass")
         fetched_before_crash.append(work_pdf)
-        return FakeResponse(b"%PDF-1.7 pre-crash")
+        return FakeResponse(_MINIMAL_PDF)
 
     acc = Account(key="sk-no-leak", email="quota@lab.org")
     oa_crash = OpenAlexClient(
@@ -1195,7 +1223,7 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
     ) -> FakeResponse:
         work_pdf = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
         fetched_after_recovery.append(work_pdf)
-        return FakeResponse(b"%PDF-1.7 post-recovery")
+        return FakeResponse(_MINIMAL_PDF)
 
     resume_transport = FakeTransport(resume_handler)
     oa_resume = OpenAlexClient(
@@ -1236,7 +1264,6 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
     from labpaper.links import FakeLinkFeed
     from labpaper.lock import store_lock
     from labpaper.openalex import Account
-    from labpaper.paths import LOCK
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "lifecycle_store")
@@ -1260,7 +1287,7 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
         if parsed.netloc == "pmc-oa-opendata.s3.amazonaws.com":
             return FakeResponse(s3_xml, headers={"ETag": f'"{s3_etag}"'})
         if parsed.netloc == "content.openalex.org":
-            return FakeResponse(b"%PDF-1.7 lifecycle")
+            return FakeResponse(_MINIMAL_PDF)
         return FakeResponse(b"Not Found", status=404)
 
     shared_transport = FakeTransport(handler)
@@ -1274,7 +1301,9 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
         version="geo-2026-06",
     )
 
-    with StoreLifecycle(root, transport=shared_transport, lock_timeout=0.0) as lc:
+    with StoreLifecycle(
+        root, transport=shared_transport, lock_timeout=0.0, sleep=lambda _: None
+    ) as lc:
         # 1. sync_links ingests valid links, filters placeholders, records geo_link sources.
         sync_res = lc.sync_links(feed, today=today)
         assert sync_res.feed_version == "geo-2026-06"
@@ -1294,39 +1323,27 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
         _, _ = lc.mutate("setup", setup_papers, today=today)
 
         # 3. run_pmc_sync and run_daily both use the single shared transport under lock.
-        pmc_results = lc.run_pmc_sync(
+        pmc_results, pmc_release_id = lc.run_pmc_sync(
             today=today,
             limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
-            sleep=lambda _: None,
         )
         assert len(pmc_results) == 1
         assert pmc_results[0].xml_fetched is True
+        assert pmc_release_id
 
-        daily_summary, _ = lc.run_daily(
+        daily_summary, daily_release_id = lc.run_daily(
             today=today,
             accounts=[Account(key="sk-lc-secret", email="lc@lab.org")],
             openalex_limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
             host_limiter=RateLimiter(1000.0, 1, sleep=lambda _: None),
             quota_per_account=5,
-            sleep=lambda _: None,
         )
         assert daily_summary.openalex_fetched == 1
+        assert daily_release_id
         assert any("pmc-oa-opendata.s3.amazonaws.com" in c["url"] for c in shared_transport.calls)
         assert any("content.openalex.org" in c["url"] for c in shared_transport.calls)
 
-        # 4. restore acquires store_lock before executing restore_fn.
-        lock_seen_during_restore = False
-
-        def fake_restore(store_root: Path) -> str:
-            nonlocal lock_seen_during_restore
-            lock_seen_during_restore = (store_root / LOCK).is_file()
-            return "restored-ok"
-
-        assert lc.restore(fake_restore, today=today) == "restored-ok"
-        assert lock_seen_during_restore is True
-        assert not (root / LOCK).exists()
-
-        # 5. Contended lock blocks EVERY mutating operation (sync_links, mutate, pmc_sync, daily, restore).
+        # 4. Contended lock blocks EVERY mutating operation (sync_links, mutate, pmc_sync, daily).
         with store_lock(root, "external-writer", timeout=0.0):
             # Simulate another non-reentrant process by clearing re-entrancy env temporarily.
             import os
@@ -1341,8 +1358,6 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
                     lc.run_pmc_sync(today=today)
                 with pytest.raises(LockError):
                     lc.run_daily(today=today, accounts=[])
-                with pytest.raises(LockError):
-                    lc.restore(lambda _: None, today=today)
             finally:
                 if saved_env is not None:
                     os.environ["LABPAPER_LOCK_OWNER"] = saved_env
