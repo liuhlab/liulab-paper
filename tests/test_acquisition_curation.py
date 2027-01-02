@@ -3,69 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
+from _fake_http import FakeResponse, FakeTransport
 from labpaper.paths import init_store
 from labpaper.tables import PaperTables
-
-
-class _FakeResponse:
-    """In-memory HTTP response implementing ``labpaper._http.Response``."""
-
-    def __init__(
-        self,
-        body: bytes | str = b"",
-        *,
-        status: int = 200,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self.status = status
-        self._body = body.encode() if isinstance(body, str) else body
-        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self._pos = 0
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        return self._headers.get(name.lower(), default)
-
-    def read(self, amt: int | None = None) -> bytes:
-        if amt is None:
-            chunk = self._body[self._pos :]
-            self._pos = len(self._body)
-            return chunk
-        chunk = self._body[self._pos : self._pos + amt]
-        self._pos += len(chunk)
-        return chunk
-
-
-class _FakeTransport:
-    """Programmable in-memory ``labpaper._http.Transport`` recording calls."""
-
-    def __init__(self, handler: Any) -> None:
-        self._handler = handler
-        self.calls: list[dict[str, Any]] = []
-
-    @contextmanager
-    def open(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
-    ) -> Iterator[_FakeResponse]:
-        call = {
-            "method": method,
-            "url": url,
-            "body": body,
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        yield self._handler(method, url, body, call["headers"])
 
 
 def test_ladder_transitions_settle_and_human_upload_protection(tmp_path: Path) -> None:
@@ -329,24 +271,22 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
         "PMC9001.2/standalone_data.tsv": b"col1\tcol2\na\tb\n",
     }
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         assert "oa.fcgi" not in url
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
             prefix = qs["prefix"][0]
             matched = [(k, v) for k, v in s3_objects.items() if k.startswith(prefix)]
-            return _FakeResponse(_s3_list_xml(prefix, matched))
+            return FakeResponse(_s3_list_xml(prefix, matched))
         key = parsed.path.lstrip("/")
         if key not in s3_objects:
-            return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"Not Found", status=404)
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, 1, sleep=lambda _: None)
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_store")
@@ -416,17 +356,15 @@ def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload
     xml_bytes = b"<article><body><p>Full text</p></body></article>"
     s3_objects = {"PMC9002.1/PMC9002.xml": xml_bytes}
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9002.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9002.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     # Track release snapshots written during sync_pmc_paper.
     saved_releases: list[str] = []
@@ -443,7 +381,7 @@ def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload
         tables,
         "39000002",
         "PMC9002",
-        _FakeTransport(handler),
+        FakeTransport(handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         today,
     )
@@ -500,14 +438,12 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
     }
     small_attempts = 0
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         nonlocal small_attempts
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9003.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9003.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
@@ -515,15 +451,15 @@ def test_pmc_sync_defers_videos_oversized_supplements_and_verifies_md5(tmp_path:
         if key.endswith("small.csv"):
             small_attempts += 1
             if small_attempts == 1:
-                return _FakeResponse(b"CORRUPTED", headers={"ETag": f'"{etag}"'})
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+                return FakeResponse(b"CORRUPTED", headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_multi")
     tables = PaperTables.load(root, today)
     tables.add_paper({"paper": "39000003", "pmcid": "PMC9003", "published": dt.date(2024, 1, 1)})
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     results = pmc_sync(
         tables,
         transport,
@@ -591,16 +527,16 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
 
     def handler(
         method: str, url: str, _body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC9004.", list(s3_objects.items())))
+            return FakeResponse(_s3_list_xml("PMC9004.", list(s3_objects.items())))
         key = parsed.path.lstrip("/")
         payload = s3_objects[key]
         etag = hashlib.md5(payload, usedforsecurity=False).hexdigest()
         if method == "HEAD":
-            return _FakeResponse(
+            return FakeResponse(
                 b"",
                 status=200,
                 headers={
@@ -611,12 +547,12 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
         if range_hdr := (headers.get("Range") or headers.get("range")):
             start_s, end_s = range_hdr.removeprefix("bytes=").split("-", 1)
             start, end = int(start_s), int(end_s)
-            return _FakeResponse(
+            return FakeResponse(
                 payload[start : end + 1],
                 status=206,
                 headers={"Content-Range": f"bytes {start}-{end}/{len(payload)}"},
             )
-        return _FakeResponse(payload, headers={"ETag": f'"{etag}"'})
+        return FakeResponse(payload, headers={"ETag": f'"{etag}"'})
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "pmc_verify")
@@ -630,7 +566,7 @@ def test_pmc_sync_verifies_degraded_s3_jpeg_and_range_inspects_oversized_priorit
         }
     )
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     res = sync_pmc_paper(
         tables,
         "39000004",
@@ -690,9 +626,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
 
     calls = 0
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         nonlocal calls
         calls += 1
         # API key must travel in Bearer header, never in URL.
@@ -703,14 +637,14 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
         assert qs.get("mailto") == ["bob@lab.org"]
 
         if calls == 1:
-            return _FakeResponse(
+            return FakeResponse(
                 b"rate limited",
                 status=429,
                 headers={"X-RateLimit-Reset": "4"},
             )
         if parsed.path == "/works/W7225916243":
             assert qs.get("select") == ["authorships"]
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "authorships": [
@@ -739,7 +673,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
                     }
                 )
             )
-        return _FakeResponse(
+        return FakeResponse(
             json.dumps(
                 {
                     "results": [
@@ -768,7 +702,7 @@ def test_openalex_accounts_auth_ratelimit_and_truncated_authorship_recovery(
     sleeps: list[float] = []
     limiter = RateLimiter(6.0, 1, sleep=lambda _: None)
     client = OpenAlexClient(
-        _FakeTransport(handler),
+        FakeTransport(handler),
         limiter,
         accounts=from_env,
         sleep=sleeps.append,
@@ -806,15 +740,13 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
 
     seen_paths: list[str] = []
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         seen_paths.append(parsed.path)
         qs = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/works":
             assert "license" not in qs.get("select", [""])[0]
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "meta": {"merged_ids": [{"old_id": "W111", "new_id": "W222"}]},
@@ -835,9 +767,9 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
                 )
             )
         if parsed.path == "/works/pmid:1002":
-            return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"Not Found", status=404)
         if parsed.path.startswith("/works/doi:"):
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps(
                     {
                         "id": "https://openalex.org/W333",
@@ -855,14 +787,14 @@ def test_openalex_lookup_batch_single_fallback_404_and_merged_ids() -> None:
             )
         if parsed.netloc == "content.openalex.org":
             assert headers.get("Authorization") == "Bearer secret-k"
-            return _FakeResponse(
+            return FakeResponse(
                 b"%PDF-1.7 body", status=200, headers={"Content-Type": "application/pdf"}
             )
-        return _FakeResponse(b"Not Found", status=404)
+        return FakeResponse(b"Not Found", status=404)
 
     acc = Account(key="secret-k", email="ops@lab.org")
     client = OpenAlexClient(
-        _FakeTransport(handler),
+        FakeTransport(handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         accounts=[acc],
         sleep=lambda _: None,
@@ -1150,18 +1082,16 @@ def test_daily_single_priority_ordered_queue_and_host_fallback(tmp_path: Path) -
     oa_order: list[str] = []
     secret_key = "sk-daily-secret-xyz"
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         if parsed.netloc == "content.openalex.org":
             oa_order.append(parsed.path.rsplit("/", 1)[-1])
-            return _FakeResponse(b"%PDF-1.7 openalex pdf")
+            return FakeResponse(b"%PDF-1.7 openalex pdf")
         if parsed.netloc == "publisher.example.org":
-            return _FakeResponse(b"%PDF-1.7 host pdf")
-        return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"%PDF-1.7 host pdf")
+        return FakeResponse(b"Not Found", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     acc = Account(key=secret_key, email="daily@lab.org")
     oa_client = OpenAlexClient(
         transport,
@@ -1225,16 +1155,16 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
 
     def crash_handler(
         method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         work_pdf = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
         if len(fetched_before_crash) == 2:
             raise KeyboardInterrupt("simulated crash mid-pass")
         fetched_before_crash.append(work_pdf)
-        return _FakeResponse(b"%PDF-1.7 pre-crash")
+        return FakeResponse(b"%PDF-1.7 pre-crash")
 
     acc = Account(key="sk-no-leak", email="quota@lab.org")
     oa_crash = OpenAlexClient(
-        _FakeTransport(crash_handler),
+        FakeTransport(crash_handler),
         RateLimiter(1000.0, 1, sleep=lambda _: None),
         accounts=[acc],
         sleep=lambda _: None,
@@ -1245,7 +1175,7 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
         daily_pass(
             crashed_tables,
             oa_crash,
-            _FakeTransport(crash_handler),
+            FakeTransport(crash_handler),
             RateLimiter(1000.0, 1, sleep=lambda _: None),
             today,
             quota_per_account=3,
@@ -1262,12 +1192,12 @@ def test_daily_journal_crash_recovery_resumes_exact_remaining_quota(tmp_path: Pa
 
     def resume_handler(
         method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         work_pdf = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
         fetched_after_recovery.append(work_pdf)
-        return _FakeResponse(b"%PDF-1.7 post-recovery")
+        return FakeResponse(b"%PDF-1.7 post-recovery")
 
-    resume_transport = _FakeTransport(resume_handler)
+    resume_transport = FakeTransport(resume_handler)
     oa_resume = OpenAlexClient(
         resume_transport,
         RateLimiter(1000.0, 1, sleep=lambda _: None),
@@ -1322,20 +1252,18 @@ def test_lifecycle_locks_all_mutating_ops_syncs_links_and_shares_transport(tmp_p
     s3_xml = b"<article><body><p>Synced</p></body></article>"
     s3_etag = hashlib.md5(s3_xml, usedforsecurity=False).hexdigest()
 
-    def handler(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> _FakeResponse:
+    def handler(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> FakeResponse:
         parsed = urllib.parse.urlsplit(url)
         qs = urllib.parse.parse_qs(parsed.query)
         if qs.get("list-type") == ["2"]:
-            return _FakeResponse(_s3_list_xml("PMC7001.", [("PMC7001.1/PMC7001.xml", s3_xml)]))
+            return FakeResponse(_s3_list_xml("PMC7001.", [("PMC7001.1/PMC7001.xml", s3_xml)]))
         if parsed.netloc == "pmc-oa-opendata.s3.amazonaws.com":
-            return _FakeResponse(s3_xml, headers={"ETag": f'"{s3_etag}"'})
+            return FakeResponse(s3_xml, headers={"ETag": f'"{s3_etag}"'})
         if parsed.netloc == "content.openalex.org":
-            return _FakeResponse(b"%PDF-1.7 lifecycle")
-        return _FakeResponse(b"Not Found", status=404)
+            return FakeResponse(b"%PDF-1.7 lifecycle")
+        return FakeResponse(b"Not Found", status=404)
 
-    shared_transport = _FakeTransport(handler)
+    shared_transport = FakeTransport(handler)
     feed = FakeLinkFeed(
         papers={
             "39500001": ["PubMed", "SOFT"],

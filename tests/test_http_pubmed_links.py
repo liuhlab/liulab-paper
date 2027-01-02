@@ -7,14 +7,12 @@ import errno
 import json
 import sys
 import urllib.parse
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from typing import Any
 
 import pytest
 
-import labpaper.pubmed as pubmed_mod
-from labpaper._http import (
+import labpaper.acquire.pubmed as pubmed_mod
+from _fake_http import FakeResponse, FakeTransport
+from labpaper.acquire.http import (
     GaveUp,
     HttpTransport,
     RanOut,
@@ -28,71 +26,14 @@ from labpaper._http import (
     quoted,
     retry,
 )
-from labpaper.links import AccessionLinkFeed, FakeLinkFeed, LinkFeed
-from labpaper.pubmed import (
+from labpaper.acquire.pubmed import (
     IdConvRecord,
     PubMed,
     PubMedArticle,
     PubMedAuthor,
     split_medline_records,
 )
-
-
-class FakeResponse:
-    """In-memory HTTP response matching ``labpaper._http.Response``."""
-
-    def __init__(
-        self,
-        body: bytes | str = b"",
-        *,
-        status: int = 200,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self.status = status
-        self._body = body.encode() if isinstance(body, str) else body
-        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self._pos = 0
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        return self._headers.get(name.lower(), default)
-
-    def read(self, amt: int | None = None) -> bytes:
-        if amt is None:
-            chunk = self._body[self._pos :]
-            self._pos = len(self._body)
-            return chunk
-        chunk = self._body[self._pos : self._pos + amt]
-        self._pos += len(chunk)
-        return chunk
-
-
-class FakeTransport:
-    """Programmable in-memory ``labpaper._http.Transport`` recording all requests."""
-
-    def __init__(self, handler: Any) -> None:
-        self._handler = handler
-        self.calls: list[dict[str, Any]] = []
-
-    @contextmanager
-    def open(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
-    ) -> Iterator[FakeResponse]:
-        call = {
-            "method": method,
-            "url": url,
-            "body": body,
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        response = self._handler(method, url, body, call["headers"])
-        yield response
+from labpaper.links import AccessionLinkFeed, FakeLinkFeed, LinkFeed
 
 
 def test_retry_honors_retry_after_and_fails_fast_on_gave_up() -> None:

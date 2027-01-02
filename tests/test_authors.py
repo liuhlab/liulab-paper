@@ -4,85 +4,19 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from labpaper._http import RateLimiter
-from labpaper.openalex import (
+from _fake_http import FakeResponse, FakeTransport, fast_limiter, json_response
+from labpaper.acquire.openalex import (
     OpenAlexAuthorship,
     OpenAlexClient,
     OpenAlexInstitution,
     OpenAlexWork,
 )
+from labpaper.acquire.pubmed import PubMedArticle, PubMedAuthor
 from labpaper.paths import init_store
-from labpaper.pubmed import PubMedArticle, PubMedAuthor
 from labpaper.tables import PaperTables
-
-
-class _FakeResponse:
-    """In-memory HTTP response implementing ``labpaper._http.Response``."""
-
-    def __init__(
-        self,
-        body: bytes | str = b"",
-        *,
-        status: int = 200,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self.status = status
-        self._body = body.encode("utf-8") if isinstance(body, str) else body
-        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self._pos = 0
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        return self._headers.get(name.lower(), default)
-
-    def read(self, amt: int | None = None) -> bytes:
-        if amt is None:
-            chunk = self._body[self._pos :]
-            self._pos = len(self._body)
-            return chunk
-        chunk = self._body[self._pos : self._pos + amt]
-        self._pos += len(chunk)
-        return chunk
-
-
-class _FakeTransport:
-    """Programmable in-memory ``labpaper._http.Transport`` recording calls."""
-
-    def __init__(self, handler: Any) -> None:
-        self._handler = handler
-        self.calls: list[dict[str, Any]] = []
-
-    @contextmanager
-    def open(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
-    ) -> Iterator[_FakeResponse]:
-        call = {
-            "method": method,
-            "url": url,
-            "body": body,
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        yield self._handler(method, url, body, call["headers"])
-
-
-def _fast_limiter() -> RateLimiter:
-    return RateLimiter(1_000_000.0, inflight=8, sleep=lambda _: None)
-
-
-def _json_resp(payload: Any, *, status: int = 200) -> _FakeResponse:
-    return _FakeResponse(json.dumps(payload), status=status)
 
 
 def test_tier1_ingestion_from_openalex_and_pubmed_zero_extra_calls_and_no_name_merge(
@@ -103,8 +37,8 @@ def test_tier1_ingestion_from_openalex_and_pubmed_zero_extra_calls_and_no_name_m
         }
     )
 
-    transport = _FakeTransport(lambda *_args: (_ for _ in ()).throw(AssertionError("no HTTP")))
-    oa = OpenAlexClient(transport, _fast_limiter(), sleep=lambda _: None)
+    transport = FakeTransport(lambda *_args: (_ for _ in ()).throw(AssertionError("no HTTP")))
+    oa = OpenAlexClient(transport, fast_limiter(), sleep=lambda _: None)
 
     work = OpenAlexWork(
         id="W1000001",
@@ -250,7 +184,7 @@ def test_tier1_truncation_recovery_issues_single_authorships_call(tmp_path: Path
     def handler(_method: str, url: str, _body: bytes | None, _headers: dict[str, str]) -> Any:
         assert "/works/W7225916243" in url
         assert "select=authorships" in url
-        return _json_resp(
+        return json_response(
             {
                 "authorships": [
                     {
@@ -286,8 +220,8 @@ def test_tier1_truncation_recovery_issues_single_authorships_call(tmp_path: Path
             }
         )
 
-    transport = _FakeTransport(handler)
-    oa = OpenAlexClient(transport, _fast_limiter(), sleep=lambda _: None)
+    transport = FakeTransport(handler)
+    oa = OpenAlexClient(transport, fast_limiter(), sleep=lambda _: None)
 
     truncated_work = OpenAlexWork(
         id="W7225916243",
@@ -477,7 +411,7 @@ def test_affil_empty_corroboration_via_pubmed_efetch_and_crossref() -> None:
                 </MedlineCitation>
               </PubmedArticle>
             </PubmedArticleSet>"""
-            return _FakeResponse(xml)
+            return FakeResponse(xml)
         xml_empty = """<?xml version="1.0"?>
         <PubmedArticleSet>
           <PubmedArticle>
@@ -492,9 +426,9 @@ def test_affil_empty_corroboration_via_pubmed_efetch_and_crossref() -> None:
             </MedlineCitation>
           </PubmedArticle>
         </PubmedArticleSet>"""
-        return _FakeResponse(xml_empty)
+        return FakeResponse(xml_empty)
 
-    pm = PubMed(_FakeTransport(pm_handler), _fast_limiter(), sleep=lambda _: None)
+    pm = PubMed(FakeTransport(pm_handler), fast_limiter(), sleep=lambda _: None)
 
     def _empty_work(wid: str, pmid: str | None, doi: str) -> OpenAlexWork:
         return OpenAlexWork(
@@ -667,7 +601,7 @@ def test_daily_batched_polling_adds_priority_works_records_reviews_without_clobb
 
     def handler(_method: str, url: str, _body: bytes | None, _headers: dict[str, str]) -> Any:
         if "/works/W9000002" in url and "select=authorships" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "authorships": [
                         {
@@ -698,7 +632,7 @@ def test_daily_batched_polling_adds_priority_works_records_reviews_without_clobb
         )
         assert "A5035293995" in url
         assert "A5067890001" in url
-        return _json_resp(
+        return json_response(
             {
                 "meta": {"count": 3},
                 "results": [
@@ -779,12 +713,12 @@ def test_daily_batched_polling_adds_priority_works_records_reviews_without_clobb
             }
         )
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     res = poll_tier2_daily(
         tables,
         [yuan, ecker],
         transport,
-        _fast_limiter(),
+        fast_limiter(),
         from_publication_date=dt.date(2026, 4, 1),
         today=today,
     )
@@ -848,14 +782,14 @@ def test_weekly_sweep_detects_merges_404s_splinters_and_reclamation() -> None:
     def handler(_method: str, url: str, _body: bytes | None, _headers: dict[str, str]) -> Any:
         # Author merge/404 checks
         if "/authors/A5000000001" in url:
-            return _json_resp({"id": "https://openalex.org/A5000000001"})
+            return json_response({"id": "https://openalex.org/A5000000001"})
         if "/authors/A5000000002" in url:
-            return _json_resp({"id": "https://openalex.org/A5000000001"})
+            return json_response({"id": "https://openalex.org/A5000000001"})
         if "/authors/A5000000003" in url:
-            return _json_resp({"error": "not found"}, status=404)
+            return json_response({"error": "not found"}, status=404)
         # ORCID splinter check
         if "/authors" in url and "orcid" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "results": [
                         {"id": "https://openalex.org/A5000000001", "display_name": "M. Greenberg"},
@@ -869,7 +803,7 @@ def test_weekly_sweep_detects_merges_404s_splinters_and_reclamation() -> None:
             )
         # Reverse homonym reclamation on excluded ID A5051311780
         if "/works" in url and "A5051311780" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "results": [
                         # Stolen genuine Greenberg bioRxiv preprint on Sanofi homonym ID
@@ -973,8 +907,8 @@ def test_weekly_sweep_detects_merges_404s_splinters_and_reclamation() -> None:
 
     report = weekly_author_sweep(
         [greenberg],
-        _FakeTransport(handler),
-        _fast_limiter(),
+        FakeTransport(handler),
+        fast_limiter(),
         from_publication_date=dt.date(2026, 1, 1),
     )
 
@@ -999,7 +933,7 @@ def test_propose_author_queries_orcid_v3_and_openalex_and_roundtrips_yaml(tmp_pa
     def handler(_method: str, url: str, _body: bytes | None, headers: dict[str, str]) -> Any:
         if "pub.orcid.org/v3.0/0000-0001-5799-5895/employments" in url:
             assert headers.get("Accept") == "application/json"
-            return _json_resp(
+            return json_response(
                 {
                     "affiliation-group": [
                         {
@@ -1026,7 +960,7 @@ def test_propose_author_queries_orcid_v3_and_openalex_and_roundtrips_yaml(tmp_pa
                 }
             )
         if "/authors" in url and "orcid" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "results": [
                         {
@@ -1047,7 +981,7 @@ def test_propose_author_queries_orcid_v3_and_openalex_and_roundtrips_yaml(tmp_pa
                 }
             )
         if "/authors" in url and "search=" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "results": [
                         {
@@ -1096,8 +1030,8 @@ def test_propose_author_queries_orcid_v3_and_openalex_and_roundtrips_yaml(tmp_pa
     dossier = propose_author(
         "Joseph R. Ecker",
         orcid="https://orcid.org/0000-0001-5799-5895",
-        transport=_FakeTransport(handler),
-        limiter=_fast_limiter(),
+        transport=FakeTransport(handler),
+        limiter=fast_limiter(),
         research_focus="Epigenomics, plant & brain biology",
         since_year=2024,
     )
@@ -1341,15 +1275,15 @@ curation:
 
     def handler(_method: str, url: str, _body: bytes | None, _headers: dict[str, str]) -> Any:
         if "/authors/A5035293995" in url:
-            return _json_resp(
+            return json_response(
                 {
                     "id": "https://openalex.org/A5035293995",
                     "meta": {"merged_ids": {"A5035293995": "A5099990001"}},
                 }
             )
-        return _json_resp({"results": []})
+        return json_response({"results": []})
 
-    report = weekly_author_sweep([dossier], _FakeTransport(handler), _fast_limiter())
+    report = weekly_author_sweep([dossier], FakeTransport(handler), fast_limiter())
     assert len(report.merged_ids) == 1
     assert report.merged_ids[0].old_openalex_id == "A5035293995"
     assert report.merged_ids[0].new_openalex_id == "A5099990001"
