@@ -16,7 +16,7 @@ from typing import Self
 
 from labpaper.acquire.daily import DEFAULT_QUOTA_PER_ACCOUNT, DailySummary, daily_pass
 from labpaper.acquire.http import HttpTransport, RateLimiter, Traffic, Transport
-from labpaper.acquire.ladder import settle
+from labpaper.acquire.ladder import EMBARGO_DAYS, settle
 from labpaper.acquire.openalex import Account, OpenAlexClient, load_accounts
 from labpaper.acquire.orchestrate import (
     EnrichResult,
@@ -108,6 +108,9 @@ class StoreLifecycle:
         Poll interval in seconds while waiting for a contended lock.
     owner_gone : bool
         When True, reclaim a lock whose remote owner cannot be verified.
+    embargo_days : int
+        Publication embargo window in days; defaults to ``365`` (Bulk store). Set to ``0``
+        for a Curated store to bypass the embargo wait.
     """
 
     def __init__(
@@ -121,7 +124,10 @@ class StoreLifecycle:
         lock_timeout: float | None = 30.0,
         lock_poll: float = 0.2,
         owner_gone: bool = False,
+        embargo_days: int = EMBARGO_DAYS,
     ) -> None:
+        if isinstance(embargo_days, bool) or embargo_days < 0:
+            raise ValueError(f"embargo_days must be >= 0, got {embargo_days!r}")
         resolved = resolve_root(root)
         read_marker(resolved)
         self._root = resolved
@@ -133,11 +139,17 @@ class StoreLifecycle:
         self._lock_timeout = lock_timeout
         self._lock_poll = lock_poll
         self._owner_gone = owner_gone
+        self._embargo_days = embargo_days
 
     @property
     def root(self) -> Path:
         """Absolute path to the validated paper store root."""
         return self._root
+
+    @property
+    def embargo_days(self) -> int:
+        """Publication embargo window in days configured for this lifecycle."""
+        return self._embargo_days
 
     @property
     def transport(self) -> Transport:
@@ -208,7 +220,7 @@ class StoreLifecycle:
         with self._locked_tables(holder, day, journal=journal) as tables:
             result = fn(tables)
             if settle_before_save:
-                settle(tables, day)
+                settle(tables, day, embargo_days=self._embargo_days)
             release_id = tables.save(day)
             return result, release_id
 
@@ -336,13 +348,13 @@ class StoreLifecycle:
                 sleep=self._sleep,
                 commit=False,
             )
-            settle(tables, day)
+            settle(tables, day, embargo_days=self._embargo_days)
             release_id = tables.save(day)
 
             xml_keys = [r.paper_key for r in results if r.xml_fetched]
             replaced_by_key = replace_lower_tier_pdfs(tables, xml_keys)
             if replaced_by_key:
-                settle(tables, day)
+                settle(tables, day, embargo_days=self._embargo_days)
                 release_id = tables.save(day)
                 results = [
                     replace(r, replaced_pdfs=replaced_by_key.get(r.paper_key, 0)) for r in results
@@ -356,11 +368,15 @@ class StoreLifecycle:
         today: dt.date | None = None,
         accounts: Sequence[Account] | None = None,
         quota_per_account: int = DEFAULT_QUOTA_PER_ACCOUNT,
+        embargo_days: int | None = None,
         openalex_limiter: RateLimiter | None = None,
         host_limiter: RateLimiter | None = None,
     ) -> tuple[DailySummary, str]:
         """Run the priority-ordered daily pass under ``store_lock`` with journaling and commit."""
         day = _today_utc(today)
+        effective_embargo = self._embargo_days if embargo_days is None else embargo_days
+        if isinstance(effective_embargo, bool) or effective_embargo < 0:
+            raise ValueError(f"embargo_days must be >= 0, got {effective_embargo!r}")
         with self._locked_tables("daily", day, journal=True) as tables:
             client = self._make_openalex(
                 openalex,
@@ -377,6 +393,7 @@ class StoreLifecycle:
                 h_lim,
                 day,
                 quota_per_account=quota_per_account,
+                embargo_days=effective_embargo,
                 sleep=self._sleep,
                 traffic=self._traffic,
                 timeout=self._timeout,
@@ -449,6 +466,7 @@ class StoreLifecycle:
                 openalex=oa_client,
                 paper_keys=paper_keys,
                 force=force,
+                embargo_days=self._embargo_days,
             )
             release_id = tables.save(day)
             return result, release_id
@@ -478,7 +496,7 @@ class StoreLifecycle:
                 timeout=self._timeout,
                 sleep=self._sleep,
             )
-            settle(tables, day)
+            settle(tables, day, embargo_days=self._embargo_days)
             release_id = tables.save(day)
             return result, release_id
 
@@ -529,6 +547,7 @@ class StoreLifecycle:
         priority_assets: bool = True,
         accounts: Sequence[Account] | None = None,
         quota_per_account: int = DEFAULT_QUOTA_PER_ACCOUNT,
+        embargo_days: int | None = None,
         author_lookback_days: int = 60,
         supplement_max_bytes: int | None = None,
         dpi: int = 300,
@@ -548,6 +567,9 @@ class StoreLifecycle:
         if any step raises).
         """
         day = _today_utc(today)
+        effective_embargo = self._embargo_days if embargo_days is None else embargo_days
+        if isinstance(effective_embargo, bool) or effective_embargo < 0:
+            raise ValueError(f"embargo_days must be >= 0, got {effective_embargo!r}")
         pm_client = self._make_pubmed(pubmed, limiter=pubmed_limiter)
         oa_client = self._make_openalex(openalex, accounts=accounts, limiter=openalex_limiter)
         h_lim = host_limiter if host_limiter is not None else RateLimiter(1.0, 1, sleep=self._sleep)
@@ -555,7 +577,13 @@ class StoreLifecycle:
         try:
             with self._locked_tables("daily", day, journal=True) as tables:
                 enrich_res = (
-                    enrich_metadata(tables, day, pubmed=pm_client, openalex=oa_client)
+                    enrich_metadata(
+                        tables,
+                        day,
+                        pubmed=pm_client,
+                        openalex=oa_client,
+                        embargo_days=effective_embargo,
+                    )
                     if enrich
                     else None
                 )
@@ -577,6 +605,7 @@ class StoreLifecycle:
                     h_lim,
                     day,
                     quota_per_account=quota_per_account,
+                    embargo_days=effective_embargo,
                     sleep=self._sleep,
                     traffic=self._traffic,
                     timeout=self._timeout,
@@ -596,7 +625,7 @@ class StoreLifecycle:
                     if priority_assets
                     else None
                 )
-                settle(tables, day)
+                settle(tables, day, embargo_days=effective_embargo)
                 release_id = tables.save(day)
                 tallies = tables.status_tallies()
 

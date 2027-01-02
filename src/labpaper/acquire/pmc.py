@@ -20,7 +20,7 @@ from labpaper.acquire.http import (
     Transport,
     TryAgain,
 )
-from labpaper.acquire.ladder import replaced_pdfs, settle
+from labpaper.acquire.ladder import EMBARGO_DAYS, replaced_pdfs, settle
 from labpaper.curation.assets import (
     BULK_SUPPLEMENT_CAP_BYTES,
     PRIORITY_SUPPLEMENT_CAP_BYTES,
@@ -525,6 +525,7 @@ def _sync_pmc_paper_with_client(
     supplement_max_bytes: int | None = None,
     bucket_url: str = BUCKET_URL,
     commit: bool = True,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> PmcSyncResult:
     key = paper_key(paper)
     base = bucket_url.rstrip("/")
@@ -764,12 +765,12 @@ def _sync_pmc_paper_with_client(
 
     replaced_count = 0
     if commit:
-        settle(tables, today)
+        settle(tables, today, embargo_days=embargo_days)
         tables.save(today)
         if xml_fetched:
             replaced_count = replace_lower_tier_pdfs(tables, (key,)).get(key, 0)
             if replaced_count > 0:
-                settle(tables, today)
+                settle(tables, today, embargo_days=embargo_days)
                 tables.save(today)
 
     return PmcSyncResult(
@@ -801,6 +802,7 @@ def sync_pmc_paper(
     tries: int = 3,
     sleep: Callable[[float], None] = time.sleep,
     commit: bool = True,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> PmcSyncResult:
     """Sync one paper from versioned ``s3://pmc-oa-opendata`` (``PMC<id>.<ver>/``).
 
@@ -840,6 +842,8 @@ def sync_pmc_paper(
     commit : bool
         When True (default), commit PMC XML before dropping automated lower-tier PDFs in a
         second commit.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
 
     Returns
     -------
@@ -863,6 +867,7 @@ def sync_pmc_paper(
         supplement_max_bytes=supplement_max_bytes,
         bucket_url=bucket_url,
         commit=commit,
+        embargo_days=embargo_days,
     )
 
 
@@ -880,6 +885,7 @@ def pmc_sync(
     tries: int = 3,
     sleep: Callable[[float], None] = time.sleep,
     commit: bool = True,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> list[PmcSyncResult]:
     """Synchronize multiple papers with PMCIDs from versioned ``s3://pmc-oa-opendata``.
 
@@ -914,6 +920,8 @@ def pmc_sync(
         Backoff sleep function.
     commit : bool
         When True (default), settle and commit via :meth:`PaperTables.save`.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
 
     Returns
     -------
@@ -961,12 +969,12 @@ def pmc_sync(
     if not raw_results or not commit:
         return raw_results
 
-    settle(tables, today)
+    settle(tables, today, embargo_days=embargo_days)
     tables.save(today)
 
     replaced_by_key = replace_lower_tier_pdfs(tables, xml_keys)
     if replaced_by_key:
-        settle(tables, today)
+        settle(tables, today, embargo_days=embargo_days)
         tables.save(today)
 
     return [
