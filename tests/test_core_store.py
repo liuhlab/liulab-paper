@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from labpaper import lock as lock_mod
 from labpaper.errors import InvalidKeyError, LockError, LockTimeoutError
 from labpaper.keys import (
     article_base,
@@ -27,11 +26,21 @@ from labpaper.keys import (
     safe_name,
     stored_name,
 )
-from labpaper.lock import LOCK_OWNER_ENV, Owner, StoreLock, store_lock
-from labpaper.paths import JOURNAL, LOCK, MARKER, RELEASES, init_store, pointer_path
-from labpaper.schemas import FILES, PAPERS
-from labpaper.tables import PaperTables, current_head, filtered_read, heal, open_plain
-from labpaper.tiny import TinyFile, TinyPaper, build_tiny_store
+from labpaper.store import lock as lock_mod
+from labpaper.store.layout import (
+    JOURNAL,
+    LOCK,
+    MARKER,
+    RELEASES,
+    init_store,
+    open_plain,
+    pointer_path,
+)
+from labpaper.store.lock import LOCK_OWNER_ENV, Owner, StoreLock, store_lock
+from labpaper.store.release import current_head, filtered_read
+from labpaper.store.schemas import FILES, PAPERS
+from labpaper.store.tables import PaperTables, heal
+from labpaper.store.tiny import TinyFile, TinyPaper, build_tiny_store
 
 
 def test_paper_key_normalizes_pmid_doi_and_local_keys_and_rejects_invalid() -> None:
@@ -117,7 +126,7 @@ def test_store_lock_blocks_concurrent_writer_until_release_and_times_out_when_bu
     child_code = (
         "import time\n"
         "from pathlib import Path\n"
-        "from labpaper.lock import store_lock\n"
+        "from labpaper.store.lock import store_lock\n"
         f"root = Path({str(tmp_path)!r})\n"
         f"ready = Path({str(ready)!r})\n"
         f"release = Path({str(release)!r})\n"

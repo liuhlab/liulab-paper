@@ -17,22 +17,35 @@ import zstandard
 from typer.testing import CliRunner
 
 from _fake_gcs import FakeGcsBackend, FakeRcloneRunner
-from labpaper._gcs import (
+from _fake_http import FakeTransport, json_response
+from labpaper.cli import app
+from labpaper.cli.common import use_cli_factories
+from labpaper.errors import (
     DeleteGuardError,
-    GoogleCloudStorageBackend,
+    LabPaperError,
     PreconditionFailedError,
     RcloneError,
-    SubprocessRclone,
 )
-from labpaper.cli import app
-from labpaper.compactor import check_delete_guard, compact, delete_limit
-from labpaper.errors import LabPaperError
-from labpaper.hpc import apply_offline, pull_delta, push_batch
-from labpaper.inbox import DeltaOp, list_ready_batches, upload_inbox_batch, write_local_batch
-from labpaper.lims import LimsClient
-from labpaper.reader import PaperReader, open_paper_store
-from labpaper.schemas import CURATION_AUDIT, CURATION_NOTES, FILES, MANIFEST, PAPERS, read_table
-from labpaper.status import (
+from labpaper.read.reader import PaperReader, open_paper_store
+from labpaper.store.schemas import (
+    CURATION_AUDIT,
+    CURATION_NOTES,
+    FILES,
+    MANIFEST,
+    PAPERS,
+    read_table,
+)
+from labpaper.sync.compactor import compact
+from labpaper.sync.gcs import (
+    GoogleCloudStorageBackend,
+    SubprocessRclone,
+    check_delete_guard,
+    delete_limit,
+)
+from labpaper.sync.hpc import apply_offline, pull_delta, push_batch
+from labpaper.sync.inbox import DeltaOp, list_ready_batches, upload_inbox_batch, write_local_batch
+from labpaper.sync.lims import LimsClient
+from labpaper.sync.status import (
     STALE_HOURS,
     StoreStatus,
     evaluate_health,
@@ -470,7 +483,7 @@ def test_compactor_role_precedence_human_and_lims_beat_bot_and_preserve_human_up
 
 
 def test_compactor_preserves_human_items_and_clears_priority_on_demotion(tmp_path: Path) -> None:
-    from labpaper.schemas import PAPER_ITEM_FILES, PAPER_ITEMS, PAPER_SOURCES
+    from labpaper.store.schemas import PAPER_ITEM_FILES, PAPER_ITEMS, PAPER_SOURCES
 
     backend = FakeGcsBackend()
     fig_path = "papers/39637nnn/39637862/fig/fig1.png"
@@ -1200,20 +1213,9 @@ def test_cli_status_apply_and_help_commands(tmp_path: Path) -> None:
     assert bad_res.exit_code == 1
     assert "compaction conflict" in bad_res.output
 
-    # `--feishu-webhook` invokes maybe_alert_feishu on unhealthy status.
-    alert_calls: list[tuple[StoreStatus, str | None]] = []
-    import labpaper.cli as cli_mod
-
-    orig_alert = cli_mod.maybe_alert_feishu
-    try:
-
-        def _fake_alert(
-            st: StoreStatus, webhook: str | None, _transport: Any, **_kwargs: Any
-        ) -> bool:
-            alert_calls.append((st, webhook))
-            return True
-
-        cli_mod.maybe_alert_feishu = _fake_alert  # type: ignore[assignment]
+    # `--feishu-webhook` posts an alert via the CLI HTTP transport on unhealthy status.
+    hook_transport = FakeTransport(lambda _m, _u, _b, _h: json_response({"code": 0}))
+    with use_cli_factories(http_transport=lambda: hook_transport):
         hook_res = runner.invoke(
             app,
             [
@@ -1225,11 +1227,11 @@ def test_cli_status_apply_and_help_commands(tmp_path: Path) -> None:
                 "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook",
             ],
         )
-        assert hook_res.exit_code == 1
-        assert len(alert_calls) == 1
-        assert alert_calls[0][1] == "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook"
-    finally:
-        cli_mod.maybe_alert_feishu = orig_alert  # type: ignore[assignment]
+    assert hook_res.exit_code == 1
+    assert len(hook_transport.calls) == 1
+    assert (
+        hook_transport.calls[0]["url"] == "https://open.feishu.cn/open-apis/bot/v2/hook/test-hook"
+    )
 
     # `labpaper apply` applies a staged release offline.
     backend = FakeGcsBackend()
@@ -1363,7 +1365,14 @@ def test_gcs_backend_passes_project_to_storage_client_and_cli_exposes_project(
 
     # All GCS-capable CLI commands expose --project.
     runner = CliRunner()
-    for cmd in ("migrate-from-labdata", "status", "compact", "pull-delta", "push-batch"):
+    for cmd in (
+        "migrate-from-labdata",
+        "status",
+        "compact",
+        "pull-delta",
+        "push-batch",
+        "ingest-upload",
+    ):
         res = runner.invoke(app, [cmd, "--help"])
         assert res.exit_code == 0, res.output
         plain = _ANSI_RE.sub("", res.output)

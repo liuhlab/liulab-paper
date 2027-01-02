@@ -15,8 +15,8 @@ from labpaper.acquire.openalex import (
     OpenAlexWork,
 )
 from labpaper.acquire.pubmed import PubMedArticle, PubMedAuthor
-from labpaper.paths import init_store
-from labpaper.tables import PaperTables
+from labpaper.store.layout import init_store
+from labpaper.store.tables import PaperTables
 
 
 def test_tier1_ingestion_from_openalex_and_pubmed_zero_extra_calls_and_no_name_merge(
@@ -383,8 +383,8 @@ def test_raw_orcid_homonym_guard_rejects_merged_author_orcid_without_raw_orcid()
 
 
 def test_affil_empty_corroboration_via_pubmed_efetch_and_crossref() -> None:
+    from labpaper.acquire.pubmed import PubMed
     from labpaper.authors import evaluate_work_for_author
-    from labpaper.pubmed import PubMed
 
     dossier = _yuan_dossier()
 
@@ -1190,8 +1190,8 @@ def test_retire_curated_author_is_non_destructive_and_preserves_downloaded_files
 def test_authors_cli_approve_author_roundtrip(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
-    from labpaper._authors_cli import authors_app
     from labpaper.authors import dump_dossier
+    from labpaper.cli.authors import authors_app
 
     root = init_store(tmp_path / "store")
     dossier_file = tmp_path / "yuan.yaml"

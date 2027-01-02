@@ -26,11 +26,11 @@ Two things about that marker are easy to get backwards:
 
 ::: labpaper.keys.paper_key
 
-::: labpaper.tables.PaperTables
+::: labpaper.store.tables.PaperTables
 
-::: labpaper.lock.store_lock
+::: labpaper.store.lock.store_lock
 
-::: labpaper.tiny.build_tiny_store
+::: labpaper.store.tiny.build_tiny_store
 
 ## The command line
 

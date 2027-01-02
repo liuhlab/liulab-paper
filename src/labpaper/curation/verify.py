@@ -11,15 +11,12 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from labpaper.acquire.http import (
-    USER_AGENT,
-    PacedClient,
-    RateLimiter,
-    Transport,
-    get_following,
-)
 from labpaper.errors import PdfDependencyError
+
+if TYPE_CHECKING:
+    from labpaper.acquire.http import PacedClient, RateLimiter, Transport
 
 #: Raster image extensions checked by the pixel-dimension gate.
 IMAGE_EXTS: frozenset[str] = frozenset(
@@ -587,6 +584,8 @@ def _probe_request(
     limiter: RateLimiter | None,
     timeout: float,
 ) -> tuple[int, str, bytes, dict[str, str]]:
+    from labpaper.acquire.http import PacedClient, get_following
+
     if isinstance(transport, PacedClient):
         result = transport.fetch(
             method, url, headers=headers, follow_redirects=True, timeout=timeout
@@ -643,6 +642,8 @@ def tail_range_zip_inspect(
         Parsed ZIP member entries, or ``None`` if the host does not support ``Range``
         requests or the remote object is not a valid ZIP archive.
     """
+    from labpaper.acquire.http import USER_AGENT
+
     base_headers = {"User-Agent": USER_AGENT, **dict(headers or {})}
     try:
         status, final_url, _, head_headers = _probe_request(

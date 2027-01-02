@@ -1,4 +1,4 @@
-"""Temporary compatibility shim re-exporting :mod:`labpaper.curation.upload` plus CLI entry."""
+"""Human upload ingestion CLI command."""
 
 from __future__ import annotations
 
@@ -9,32 +9,20 @@ from typing import Annotated
 
 import typer
 
-from labpaper.curation.upload import (
-    HUMAN_UPLOAD_SOURCE as HUMAN_UPLOAD_SOURCE,
+from labpaper.cli import common
+from labpaper.cli.common import (
+    GcsCredentialsOpt,
+    GcsPrefixOpt,
+    GcsProjectOpt,
+    OptionalGcsBucketOpt,
 )
-from labpaper.curation.upload import (
-    LIMS_SITE as LIMS_SITE,
-)
-from labpaper.curation.upload import (
-    UploadResult as UploadResult,
-)
-from labpaper.curation.upload import (
-    ingest_upload as ingest_upload,
-)
+from labpaper.curation.upload import ingest_upload
 from labpaper.errors import LabPaperError, UploadRejectedError
 from labpaper.store.layout import resolve_root
 from labpaper.store.lock import store_lock
 from labpaper.store.tables import PaperTables
-from labpaper.sync.gcs import GoogleCloudStorageBackend
-
-#: Temporary standalone Typer app exposing ``ingest-upload`` until moved into ``labpaper.cli``.
-upload_app = typer.Typer(
-    help="Human upload ingestion commands.",
-    no_args_is_help=True,
-)
 
 
-@upload_app.command("ingest-upload")
 def ingest_upload_cmd(
     paper: Annotated[str, typer.Option("--paper", help="Canonical or raw paper key.")],
     file: Annotated[Path, typer.Option("--file", help="Path to the uploaded file.")],
@@ -51,18 +39,10 @@ def ingest_upload_cmd(
         Path | None,
         typer.Option("--root", help="Paper store root directory (defaults to LABPAPER_ROOT)."),
     ] = None,
-    bucket: Annotated[
-        str | None,
-        typer.Option("--bucket", help="GCS bucket for metadata-only inbox upload."),
-    ] = None,
-    prefix: Annotated[
-        str,
-        typer.Option("--prefix", help="Optional object prefix within the GCS bucket."),
-    ] = "",
-    credentials: Annotated[
-        Path | None,
-        typer.Option("--credentials", help="Service-account JSON key file for GCS."),
-    ] = None,
+    bucket: OptionalGcsBucketOpt = None,
+    prefix: GcsPrefixOpt = "",
+    credentials: GcsCredentialsOpt = None,
+    project: GcsProjectOpt = None,
     force_degraded: Annotated[
         bool,
         typer.Option("--force-degraded", help="Allow accepting a degraded figure."),
@@ -82,7 +62,7 @@ def ingest_upload_cmd(
     try:
         today = dt.datetime.now(dt.UTC).date()
         gcs_backend = (
-            GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+            common.make_gcs_backend(bucket, prefix=prefix, credentials=credentials, project=project)
             if bucket is not None
             else None
         )
@@ -142,3 +122,6 @@ def ingest_upload_cmd(
             sort_keys=True,
         )
     )
+
+
+__all__ = ["ingest_upload_cmd"]

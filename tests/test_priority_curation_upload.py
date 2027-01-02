@@ -19,8 +19,8 @@ from PIL import Image
 
 from _fake_http import FakeResponse, FakeTransport
 from labpaper.errors import UploadRejectedError
-from labpaper.paths import init_store
-from labpaper.tables import PaperTables
+from labpaper.store.layout import init_store
+from labpaper.store.tables import PaperTables
 
 
 def _make_image_bytes(
@@ -50,7 +50,7 @@ def _make_zip_bytes(members: Mapping[str, bytes]) -> bytes:
 
 
 def test_verify_magic_container_raster_and_lazy_imports() -> None:
-    from labpaper.verify import detect_magic, verify_asset, verify_raster
+    from labpaper.curation.verify import detect_magic, verify_asset, verify_raster
 
     # JATS XML without <?xml prolog must be accepted.
     doctype_jats = (
@@ -101,13 +101,13 @@ def test_verify_magic_container_raster_and_lazy_imports() -> None:
     assert verify_raster(mid_px).state == "degraded"
     assert verify_raster(wide_short).state == "degraded"
 
-    # Lazy-import invariant: importing labpaper.verify must NOT import pymupdf or PIL.
+    # Lazy-import invariant: importing labpaper.curation.verify must NOT import pymupdf or PIL.
     proc = subprocess.run(
         [
             sys.executable,
             "-c",
             (
-                "import sys, labpaper.verify; "
+                "import sys, labpaper.curation.verify; "
                 "bad = [m for m in ('pymupdf', 'fitz', 'PIL') if m in sys.modules]; "
                 "assert not bad, f'eagerly imported: {bad}'"
             ),
@@ -143,7 +143,7 @@ def _make_pdf_bytes(pages: list[dict[str, Any]]) -> bytes:
 
 
 def test_verify_pdf_effective_dpi_ignores_header_and_renders_main_and_extended_data() -> None:
-    from labpaper.verify import render_pdf_figure_pages, verify_pdf_quality, verify_raster
+    from labpaper.curation.verify import render_pdf_figure_pages, verify_pdf_quality, verify_raster
 
     # 1. High-pixel (600x600) image stamped with 72 DPI JFIF header placed in a 2x2 inch box
     #    (144x144 pt) -> effective DPI = 600 / 2.0 = 300 >= 250 -> held!
@@ -241,7 +241,7 @@ def _make_virtual_large_zip(
 
 
 def test_tail_range_zip_inspect_parses_central_directory_without_full_download() -> None:
-    from labpaper.verify import ZipMember, tail_range_zip_inspect
+    from labpaper.curation.verify import ZipMember, tail_range_zip_inspect
 
     virtual_size, base_offset, tail_blob = _make_virtual_large_zip(
         {
@@ -294,7 +294,7 @@ def test_tail_range_zip_inspect_parses_central_directory_without_full_download()
 
 
 def test_pdf_caption_anchor_and_range_expanding_citations() -> None:
-    from labpaper.priority_assets import extract_pdf_captions_and_citations
+    from labpaper.curation.assets import extract_pdf_captions_and_citations
 
     sample_text = (
         "Figure 1. Main overview.\n"
@@ -330,7 +330,7 @@ def test_pdf_caption_anchor_and_range_expanding_citations() -> None:
 
 
 def test_bundle_pdf_mn_expansion_satisfies_all_logical_items(tmp_path: Path) -> None:
-    from labpaper.priority_assets import expand_bundle_items
+    from labpaper.curation.assets import expand_bundle_items
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -385,7 +385,7 @@ def test_bundle_pdf_mn_expansion_satisfies_all_logical_items(tmp_path: Path) -> 
 def test_upgrade_degraded_figures_upgrades_main_and_extended_data_and_supersedes(
     tmp_path: Path,
 ) -> None:
-    from labpaper.priority_assets import upgrade_degraded_figures
+    from labpaper.curation.assets import upgrade_degraded_figures
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -468,8 +468,8 @@ def test_upgrade_degraded_figures_upgrades_main_and_extended_data_and_supersedes
 def test_plos_route_uses_range_probe_never_head_and_fetches_original_tiff(
     tmp_path: Path,
 ) -> None:
-    from labpaper._http import RateLimiter
-    from labpaper.priority_assets import fetch_plos_assets
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.publishers import fetch_plos_assets
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -540,8 +540,8 @@ def test_plos_route_uses_range_probe_never_head_and_fetches_original_tiff(
 def test_elife_route_upgrades_degraded_s3_jpeg_and_fetches_cdn_supplement(
     tmp_path: Path,
 ) -> None:
-    from labpaper._http import RateLimiter
-    from labpaper.priority_assets import fetch_elife_assets
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.publishers import fetch_elife_assets
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -636,8 +636,8 @@ def test_elife_route_upgrades_degraded_s3_jpeg_and_fetches_cdn_supplement(
 
 
 def test_biorxiv_pmc_first_routing_and_429_html_bot_block_rejection(tmp_path: Path) -> None:
-    from labpaper._http import RateLimiter
-    from labpaper.priority_assets import fetch_biorxiv_assets
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.publishers import fetch_biorxiv_assets
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -689,8 +689,8 @@ def test_biorxiv_pmc_first_routing_and_429_html_bot_block_rejection(tmp_path: Pa
 
 
 def test_datacite_is_supplement_to_allowlist_excludes_pdb() -> None:
-    from labpaper._http import RateLimiter
-    from labpaper.priority_assets import discover_datacite_supplements
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.repositories import discover_datacite_supplements
 
     doi = "10.1038/s41586-025-00001-x"
     payload = {
@@ -763,8 +763,8 @@ def test_datacite_is_supplement_to_allowlist_excludes_pdb() -> None:
 
 
 def test_repository_fetcher_100mb_cap_and_tail_range_zip_deferred(tmp_path: Path) -> None:
-    from labpaper._http import RateLimiter
-    from labpaper.priority_assets import fetch_repository_supplements
+    from labpaper.acquire.http import RateLimiter
+    from labpaper.acquire.repositories import fetch_repository_supplements
 
     init_store(tmp_path)
     today = dt.date(2026, 6, 1)
@@ -871,7 +871,7 @@ def test_ingest_upload_accepts_valid_asset_supersedes_and_emits_lims_batch(
 
     import zstandard
 
-    from labpaper.upload import ingest_upload
+    from labpaper.curation.upload import ingest_upload
 
     store_root = tmp_path / "store"
     inbox_root = tmp_path / "staging"
@@ -1001,7 +1001,7 @@ def test_ingest_upload_accepts_valid_asset_supersedes_and_emits_lims_batch(
 
 
 def test_ingest_upload_rejects_html_and_corrupt_files_unconditionally(tmp_path: Path) -> None:
-    from labpaper.upload import ingest_upload
+    from labpaper.curation.upload import ingest_upload
 
     store_root = tmp_path / "store"
     init_store(store_root)
@@ -1045,7 +1045,8 @@ def test_ingest_upload_degraded_figure_requires_force_degraded_and_cli_command(
 ) -> None:
     from typer.testing import CliRunner
 
-    from labpaper.upload import ingest_upload, upload_app
+    from labpaper.cli import app as root_app
+    from labpaper.curation.upload import ingest_upload
 
     store_root = tmp_path / "store"
     inbox_root = tmp_path / "inbox_out"
@@ -1079,13 +1080,14 @@ def test_ingest_upload_degraded_figure_requires_force_degraded_and_cli_command(
     assert res.state == "degraded"
     tables.save(today)
 
-    # CLI helper app accepts valid upload and emits inbox batch.
+    # CLI `labpaper ingest-upload` accepts valid upload and emits inbox batch.
     good_file = tmp_path / "fig_good.png"
     good_file.write_bytes(_make_image_bytes(1600, 900, fmt="PNG"))
     runner = CliRunner()
     cli_res = runner.invoke(
-        upload_app,
+        root_app,
         [
+            "ingest-upload",
             "--root",
             str(store_root),
             "--paper",
@@ -1109,9 +1111,8 @@ def test_ingest_upload_degraded_figure_requires_force_degraded_and_cli_command(
     assert cli_res.exit_code == 0, cli_res.output
     assert (inbox_root / "inbox" / "lims" / "cli-batch-001" / "_READY.json").is_file()
 
-    # Mounted top-level `labpaper ingest-upload` on root CLI works identically.
+    # Repeated top-level `labpaper ingest-upload` emits a distinct batch cleanly.
     from _fake_gcs import FakeGcsBackend
-    from labpaper.cli import app as root_app
 
     root_cli_res = runner.invoke(
         root_app,

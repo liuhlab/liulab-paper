@@ -9,9 +9,8 @@ import zipfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from labpaper.acquire.http import PacedClient, RateLimiter, Transport
 from labpaper.curation.verify import (
     ZIP_CONTAINER_EXTS,
     detect_magic,
@@ -24,6 +23,9 @@ from labpaper.errors import PdfDependencyError
 from labpaper.keys import paper_key
 from labpaper.store.release import is_priority_paper
 from labpaper.store.tables import PaperTables
+
+if TYPE_CHECKING:
+    from labpaper.acquire.http import PacedClient, RateLimiter, Transport
 
 #: Priority non-video supplement auto-download size cap (100 MiB).
 PRIORITY_SUPPLEMENT_CAP_BYTES = 100 * 1024 * 1024
