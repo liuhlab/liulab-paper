@@ -20,8 +20,8 @@ import pyarrow.parquet as pq
 
 from labpaper._gcs import GcsBackend, GoogleCloudStorageBackend, PreconditionFailedError
 from labpaper.catalog import CATALOG_FILENAME, build_catalog
-from labpaper.errors import LabPaperError
-from labpaper.keys import norm_doi, paper_key
+from labpaper.errors import MigrationError as MigrationError
+from labpaper.keys import norm_doi, normalize_orcid, paper_key
 from labpaper.paths import (
     CURRENT_HEAD,
     FORMAT_VERSION,
@@ -31,7 +31,6 @@ from labpaper.paths import (
     read_marker,
     utc_stamp,
 )
-from labpaper.pubmed import normalize_orcid
 from labpaper.schemas import (
     ATTEMPTS,
     AUTHORS_T1,
@@ -81,10 +80,6 @@ _EMPTY_CANONICAL_TABLES: tuple[TableSpec, ...] = (
     CURATION_NOTES,
     CURATION_AUDIT,
 )
-
-
-class MigrationError(LabPaperError):
-    """Raised when legacy store validation fails or migration refuses to overwrite state."""
 
 
 @dataclass(frozen=True, slots=True)

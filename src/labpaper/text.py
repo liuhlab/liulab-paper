@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
-from labpaper.errors import LabPaperError
+from labpaper.errors import PdfDependencyError as PdfDependencyError
 
 #: JATS elements stripped from extracted full-text sections.
 _STRIP_TAGS: frozenset[str] = frozenset({"back", "ref-list", "ack", "fn-group"})
@@ -15,10 +15,6 @@ _PDF_REF_HEADING_RE = re.compile(
     r"(?:^|\n)[ \t]*(?:References|REFERENCES|Literature[ \t]+Cited|Bibliography)[ \t]*(?:\n|$)",
     re.IGNORECASE,
 )
-
-
-class PdfDependencyError(LabPaperError, ImportError):
-    """Raised when PDF text extraction is requested without the optional ``[pdf]`` extra."""
 
 
 def _local_tag(tag: object) -> str:

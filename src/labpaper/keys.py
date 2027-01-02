@@ -11,7 +11,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from labpaper.errors import InvalidKeyError
-from labpaper.paths import PAPERS
+
+_PAPERS_DIR = "papers"
 
 #: PMIDs below this value linked only from BioProject XML are treated as placeholders.
 PLACEHOLDER_BELOW = 100_000
@@ -32,12 +33,37 @@ _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _PMID_RE = re.compile(r"(?:pmid:)?(\d+)", re.IGNORECASE)
 _DOI_PREFIX_RE = re.compile(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
 _LOCAL_RE = re.compile(r"^local:([0-9A-HJKMNP-TV-Z]{26})$", re.IGNORECASE)
+_ORCID_HYPHENATED = re.compile(r"\d{4}-\d{4}-\d{4}-\d{3}[\dX]")
+_ORCID_COMPACT = re.compile(r"(?<!\d)(\d{4})(\d{4})(\d{4})(\d{3}[\dX])(?!\d)")
 
 
 def norm_doi(text: str) -> str:
     """Normalize a DOI string by stripping prefixes/URLs and lower-casing."""
     stripped = text.strip()
     return _DOI_PREFIX_RE.sub("", stripped).strip().lower()
+
+
+def normalize_orcid(value: str | None) -> str | None:
+    """Extract and normalize an ORCID to ``XXXX-XXXX-XXXX-XXXX`` (uppercase check digit).
+
+    Parameters
+    ----------
+    value : str or None
+        Raw ORCID string or URI (e.g. ``"https://orcid.org/0000-0001-5799-5895"``).
+
+    Returns
+    -------
+    str or None
+        Normalized 19-character ORCID, or ``None`` if no valid ORCID is present.
+    """
+    if not value:
+        return None
+    upper = value.upper()
+    if match := _ORCID_HYPHENATED.search(upper):
+        return match.group(0)
+    if match := _ORCID_COMPACT.search(upper):
+        return "-".join(match.groups())
+    return None
 
 
 def is_local_key(key: str) -> bool:
@@ -114,10 +140,10 @@ def paper_dir(key: str) -> Path:
     'papers/doi/10.1101%2F2024.01.15.575678'
     """
     if key.isdigit():
-        return Path(PAPERS, f"{key[:-3]}nnn", key)
+        return Path(_PAPERS_DIR, f"{key[:-3]}nnn", key)
     if is_local_key(key):
-        return Path(PAPERS, "local", key.removeprefix(LOCAL_PREFIX))
-    return Path(PAPERS, "doi", urllib.parse.quote(key, safe=""))
+        return Path(_PAPERS_DIR, "local", key.removeprefix(LOCAL_PREFIX))
+    return Path(_PAPERS_DIR, "doi", urllib.parse.quote(key, safe=""))
 
 
 def article_base(key: str) -> str:
