@@ -1,4 +1,4 @@
-"""Temporary Typer CLI shim for ``labpaper authors`` until CLI subpackage consolidation."""
+"""Tier-2 author onboarding and approval CLI sub-application."""
 
 from __future__ import annotations
 
@@ -8,15 +8,22 @@ from typing import Annotated
 
 import typer
 
-from labpaper.acquire.http import HttpTransport, RateLimiter
+from labpaper.acquire.http import RateLimiter
 from labpaper.acquire.openalex import load_accounts
 from labpaper.authors.guard import dump_dossier, load_dossier
 from labpaper.authors.onboard import approve_author, propose_author
+from labpaper.cli import common
+from labpaper.cli.common import (
+    GcsCredentialsOpt,
+    GcsPrefixOpt,
+    GcsProjectOpt,
+    OptionalGcsBucketOpt,
+)
 from labpaper.errors import LabPaperError
 from labpaper.store.lock import store_lock
 from labpaper.store.tables import PaperTables
 
-#: Typer sub-application exposing ``propose-author`` and ``approve-author`` CLI commands.
+#: Typer sub-application exposing Tier-2 author onboarding commands.
 authors_app = typer.Typer(
     help="Manage Tier-2 curated authors and onboarding dossiers.",
     no_args_is_help=True,
@@ -24,6 +31,7 @@ authors_app = typer.Typer(
 
 
 @authors_app.command("propose-author")
+@authors_app.command("propose", hidden=True)
 def propose_author_cmd(
     name: Annotated[str, typer.Argument(help="Canonical researcher name.")],
     output: Annotated[Path, typer.Option("--out", "-o", help="Output YAML or JSON dossier path.")],
@@ -43,7 +51,7 @@ def propose_author_cmd(
 ) -> None:
     """Draft a verifiable Tier-2 author dossier from ORCID v3 and OpenAlex."""
     try:
-        with HttpTransport() as transport:
+        with common.open_http_transport() as transport:
             dossier = propose_author(
                 name,
                 orcid=orcid,
@@ -62,6 +70,7 @@ def propose_author_cmd(
 
 
 @authors_app.command("approve-author")
+@authors_app.command("approve", hidden=True)
 def approve_author_cmd(
     dossier_path: Annotated[
         Path, typer.Argument(help="Path to a reviewed author dossier YAML or JSON file.")
@@ -73,6 +82,10 @@ def approve_author_cmd(
         Path | None,
         typer.Option("--inbox-root", help="Optional root directory for emitting an inbox batch."),
     ] = None,
+    bucket: OptionalGcsBucketOpt = None,
+    prefix: GcsPrefixOpt = "",
+    credentials: GcsCredentialsOpt = None,
+    project: GcsProjectOpt = None,
     site: Annotated[
         str, typer.Option("--site", help="Producer site name for inbox batches.")
     ] = "lims",
@@ -84,6 +97,11 @@ def approve_author_cmd(
     """Validate an approved author dossier, update Tier-2 tables, and emit an inbox batch."""
     try:
         dossier = load_dossier(dossier_path)
+        gcs_backend = (
+            common.make_gcs_backend(bucket, prefix=prefix, credentials=credentials, project=project)
+            if bucket is not None
+            else None
+        )
         batch_dir: Path | None = None
         if root is not None:
             today = dt.datetime.now(dt.UTC).date()
@@ -93,6 +111,7 @@ def approve_author_cmd(
                     dossier,
                     tables=tables,
                     inbox_root=inbox_root,
+                    gcs_backend=gcs_backend,
                     site=site,
                     batch_id=batch_id,
                     actor=actor,
@@ -103,6 +122,7 @@ def approve_author_cmd(
                 dossier,
                 tables=None,
                 inbox_root=inbox_root,
+                gcs_backend=gcs_backend,
                 site=site,
                 batch_id=batch_id,
                 actor=actor,
@@ -111,3 +131,10 @@ def approve_author_cmd(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(str(batch_dir) if batch_dir is not None else dossier.author_id)
+
+
+__all__ = [
+    "approve_author_cmd",
+    "authors_app",
+    "propose_author_cmd",
+]

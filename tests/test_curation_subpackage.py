@@ -215,6 +215,7 @@ def test_verify_module_imports_nothing_from_read_and_degrades_without_pdf_extra(
 
 
 def test_deferred_asset_policy_tail_range_zip_only_for_priority_papers(tmp_path: Path) -> None:
+    from labpaper.acquire.repositories import fetch_repository_supplements
     from labpaper.curation.assets import (
         BULK_SUPPLEMENT_CAP_BYTES,
         PRIORITY_SUPPLEMENT_CAP_BYTES,
@@ -222,7 +223,6 @@ def test_deferred_asset_policy_tail_range_zip_only_for_priority_papers(tmp_path:
         supplement_cap_bytes,
     )
     from labpaper.curation.curation import add_source
-    from labpaper.priority_assets import fetch_repository_supplements
 
     today = dt.date(2026, 6, 1)
     root = init_store(tmp_path / "deferred_store")

@@ -8,7 +8,6 @@ import pytest
 
 
 def test_centralized_error_hierarchy_and_legacy_reexports() -> None:
-    from labpaper import _gcs, migrate, text
     from labpaper.errors import (
         DeleteGuardError,
         GcsError,
@@ -19,6 +18,8 @@ def test_centralized_error_hierarchy_and_legacy_reexports() -> None:
         PreconditionFailedError,
         RcloneError,
     )
+    from labpaper.read import text
+    from labpaper.sync import gcs, migrate
 
     assert issubclass(GcsError, LabPaperError)
     for gcs_sub in (PreconditionFailedError, NotModifiedError, DeleteGuardError, RcloneError):
@@ -29,11 +30,11 @@ def test_centralized_error_hierarchy_and_legacy_reexports() -> None:
     assert issubclass(PdfDependencyError, ImportError)
     assert issubclass(MigrationError, LabPaperError)
 
-    assert _gcs.GcsError is GcsError
-    assert _gcs.PreconditionFailedError is PreconditionFailedError
-    assert _gcs.NotModifiedError is NotModifiedError
-    assert _gcs.DeleteGuardError is DeleteGuardError
-    assert _gcs.RcloneError is RcloneError
+    assert gcs.GcsError is GcsError
+    assert gcs.PreconditionFailedError is PreconditionFailedError
+    assert gcs.NotModifiedError is NotModifiedError
+    assert gcs.DeleteGuardError is DeleteGuardError
+    assert gcs.RcloneError is RcloneError
     assert text.PdfDependencyError is PdfDependencyError
     assert migrate.MigrationError is MigrationError
 
@@ -42,7 +43,7 @@ def test_centralized_error_hierarchy_and_legacy_reexports() -> None:
 
 
 def test_normalize_orcid_in_keys_handles_uris_compact_lowercase_and_invalid() -> None:
-    from labpaper import pubmed
+    from labpaper.acquire import pubmed
     from labpaper.keys import normalize_orcid
 
     assert pubmed.normalize_orcid is normalize_orcid
@@ -67,7 +68,7 @@ def test_layout_rejects_papers_traversal_and_matches_canonical_stored_paths(tmp_
         stored_rel_path,
         validate_papers_relpath,
     )
-    from labpaper.tables import PaperTables
+    from labpaper.store.tables import PaperTables
 
     assert validate_papers_relpath("papers/39637nnn/39637862/39637862.xml.zst") == (
         "papers/39637nnn/39637862/39637862.xml.zst"
