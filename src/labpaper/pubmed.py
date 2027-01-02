@@ -23,6 +23,7 @@ from labpaper._http import (
     parse_retry_after,
     retry,
 )
+from labpaper.keys import normalize_orcid as normalize_orcid
 
 #: NCBI E-utilities EFetch endpoint.
 EUTILS_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
@@ -38,8 +39,6 @@ TOOL = "liulab-paper"
 
 _MONTH_NAMES = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTHS = {name: number for number, name in enumerate(_MONTH_NAMES, 1)}
-_ORCID_HYPHENATED = re.compile(r"\d{4}-\d{4}-\d{4}-\d{3}[\dX]")
-_ORCID_COMPACT = re.compile(r"(?<!\d)(\d{4})(\d{4})(\d{4})(\d{3}[\dX])(?!\d)")
 _MEDLINE_SEP = re.compile(r"\n[ \t]*\n")
 
 
@@ -76,29 +75,6 @@ class IdConvRecord:
     pmcid: str | None
     doi: str | None
     errmsg: str | None = None
-
-
-def normalize_orcid(value: str | None) -> str | None:
-    """Extract and normalize an ORCID to ``XXXX-XXXX-XXXX-XXXX`` (uppercase check digit).
-
-    Parameters
-    ----------
-    value : str or None
-        Raw ORCID string or URI (e.g. ``"https://orcid.org/0000-0001-5799-5895"``).
-
-    Returns
-    -------
-    str or None
-        Normalized 19-character ORCID, or ``None`` if no valid ORCID is present.
-    """
-    if not value:
-        return None
-    upper = value.upper()
-    if match := _ORCID_HYPHENATED.search(upper):
-        return match.group(0)
-    if match := _ORCID_COMPACT.search(upper):
-        return "-".join(match.groups())
-    return None
 
 
 def parse_pubmed_xml(xml_text: str) -> dict[str, PubMedArticle]:

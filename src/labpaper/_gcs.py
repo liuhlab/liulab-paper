@@ -12,7 +12,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from labpaper.errors import LabPaperError
+from labpaper.errors import (
+    DeleteGuardError as DeleteGuardError,
+)
+from labpaper.errors import (
+    GcsError as GcsError,
+)
+from labpaper.errors import (
+    NotModifiedError as NotModifiedError,
+)
+from labpaper.errors import (
+    PreconditionFailedError as PreconditionFailedError,
+)
+from labpaper.errors import (
+    RcloneError as RcloneError,
+)
 
 #: The only ``rclone`` subcommands permitted by ``labpaper`` (``sync`` is strictly forbidden).
 ALLOWED_RCLONE_VERBS: frozenset[str] = frozenset({"copy", "copyto", "delete", "lsjson"})
@@ -25,26 +39,6 @@ UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 
 #: Default per-request socket timeout in seconds for streaming GCS file transfers.
 TRANSFER_TIMEOUT = 300.0
-
-
-class GcsError(LabPaperError):
-    """Base error for GCS control-plane and ``rclone`` data-plane failures."""
-
-
-class PreconditionFailedError(GcsError):
-    """GCS rejected a conditional write (HTTP 412 ``ifGenerationMatch`` mismatch)."""
-
-
-class NotModifiedError(GcsError):
-    """GCS object matched ``ifGenerationNotMatch`` (HTTP 304 Not Modified)."""
-
-
-class DeleteGuardError(GcsError):
-    """Compaction or sync refused to delete more paper files than the 5% (min 1) guard allows."""
-
-
-class RcloneError(GcsError):
-    """An ``rclone`` invocation failed or attempted a forbidden verb or traversal."""
 
 
 @dataclass(frozen=True, slots=True)
