@@ -341,6 +341,24 @@ def test_pmc_s3_versioned_sync_and_jats_parser_edge_cases(tmp_path: Path) -> Non
     assert all("oa.fcgi" not in c["url"] for c in transport.calls)
 
 
+def test_jats_doctype_with_internal_dtd_subset_parses_identically() -> None:
+    from labpaper.acquire.pmc import parse_jats_assets
+    from labpaper.curation.verify import verify_asset
+    from labpaper.read.text import jats_sections
+
+    xml_with_dtd = (
+        b'<!DOCTYPE article PUBLIC "-//NLM//DTD JATS//EN" "JATS-archivearticle1.dtd" '
+        b'[<!ENTITY nbsp "&#160;"><!ENTITY bull "&#8226;">]>\n'
+        b'<article xmlns:xlink="http://www.w3.org/1999/xlink">'
+        b"<body><sec><title>Intro</title><p>Body text.</p>"
+        b'<fig id="F1"><label>Figure 1</label><graphic xlink:href="f1.jpg"/></fig>'
+        b"</sec></body></article>"
+    )
+    assert verify_asset(xml_with_dtd, "paper.xml", "xml").state == "held"
+    assert [a.item_id for a in parse_jats_assets(xml_with_dtd)] == ["F1"]
+    assert jats_sections(xml_with_dtd) == [("Intro", "Body text. Figure 1")]
+
+
 def test_pmc_replaces_automated_pdf_only_after_xml_commit_and_keeps_human_upload(
     tmp_path: Path,
 ) -> None:

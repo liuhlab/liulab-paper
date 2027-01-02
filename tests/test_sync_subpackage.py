@@ -343,10 +343,13 @@ def test_hpc_push_batch_delegates_to_unified_inbox_seam(tmp_path: Path) -> None:
 
 
 def test_delete_guard_parity_across_compactor_and_offline_hpc_apply(tmp_path: Path) -> None:
-    import hashlib
-
     from labpaper.errors import DeleteGuardError
-    from labpaper.store.release import current_release_id
+    from labpaper.store.release import (
+        ReleaseHead,
+        current_head,
+        current_release_id,
+        write_gcs_head,
+    )
     from labpaper.store.tiny import TinyFile, TinyPaper, build_tiny_store
     from labpaper.sync.compactor import compact
     from labpaper.sync.gcs import check_delete_guard, delete_limit
@@ -363,54 +366,27 @@ def test_delete_guard_parity_across_compactor_and_offline_hpc_apply(tmp_path: Pa
     backend = FakeGcsBackend()
     rclone = FakeRcloneRunner(backend, remote_prefix="gcs:test-bucket")
 
-    # Seed 2 recorded paper files in rel-dg-1 (delete_limit(2) == 1).
-    payloads: dict[str, bytes] = {}
-    seed_ops: list[DeltaOp] = []
-    tiny_papers: list[TinyPaper] = []
-    for i in range(2):
-        pkey = str(200000 + i)
-        rel = f"papers/200nnn/{pkey}/{pkey}.pdf"
-        body = f"%PDF-1.7 paper-{i}".encode()
-        payloads[rel] = body
-        tiny_papers.append(TinyPaper(key=pkey, files=(TinyFile("pdf", f"{pkey}.pdf", body),)))
-        seed_ops.append(
-            DeltaOp(
-                op="upsert",
-                table="files",
-                role="bot",
-                ts="2026-04-10T08:00:00Z",
-                actor="bot",
-                row={
-                    "paper": pkey,
-                    "kind": "pdf",
-                    "name": f"{pkey}.pdf",
-                    "path": rel,
-                    "size": len(body),
-                    "md5": hashlib.md5(body, usedforsecurity=False).hexdigest(),
-                    "tier": "pmc",
-                    "state": "held",
-                    "source": "pmc",
-                },
-            )
+    # Seed 2 recorded paper files in rel-dg-1 locally and mirror that initial release into GCS.
+    tiny_papers = [
+        TinyPaper(
+            key=str(200000 + i),
+            files=(TinyFile("pdf", f"{200000 + i}.pdf", f"%PDF-1.7 paper-{i}".encode()),),
         )
-    upload_inbox_batch(
-        backend,
-        "gcp",
-        "b-seed",
-        seed_ops,
-        payloads=payloads,
-        role="bot",
-        created_at="2026-04-10T08:00:00Z",
-    )
-    compact(backend, tmp_path / "w1", release_id="rel-dg-1", update_status=False)
-
-    # Seed local HPC store at rel-dg-1 with the same 2 files.
+        for i in range(2)
+    ]
     hpc_store = build_tiny_store(
         tmp_path / "hpc-store",
         tiny_papers,
         release_id="rel-dg-1",
         build_sqlite=False,
     )
+    rel1_dir = hpc_store / "releases" / "rel-dg-1"
+    for artifact in sorted(rel1_dir.iterdir()):
+        if artifact.is_file():
+            backend.upload_file(f"releases/rel-dg-1/{artifact.name}", artifact)
+    head1 = current_head(hpc_store)
+    assert head1 is not None
+    write_gcs_head(backend, ReleaseHead.from_dict(head1), if_generation_match=0)
 
     # Deleting 2 of 2 files (> limit 1) is refused by Compactor until accepted_deletes=2.
     del_ops = [

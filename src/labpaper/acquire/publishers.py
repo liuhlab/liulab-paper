@@ -7,28 +7,22 @@ import json
 import re
 import time
 import urllib.parse
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from labpaper.acquire.http import (
-    RETRY_STATUSES,
-    GaveUp,
-    HttpResult,
     PacedClient,
     RateLimiter,
-    TooManyRedirects,
     Traffic,
     Transport,
-    TryAgain,
-    parse_retry_after,
-    retry,
+    paced_request,
 )
 from labpaper.acquire.pmc import parse_jats_assets
 from labpaper.curation.assets import (
-    _classify_bundle_label,
     canonical_label_key,
+    classify_bundle_label,
     classify_supplement_name,
     expand_bundle_items,
     extract_pdf_captions_and_citations,
@@ -68,37 +62,6 @@ class RouteResult:
 
 def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _paced_request(
-    client: PacedClient,
-    method: str,
-    url: str,
-    *,
-    headers: Mapping[str, str] | None = None,
-    retry_statuses: Collection[int] = RETRY_STATUSES,
-) -> HttpResult | None:
-    """Send a paced request retrying transient statuses, returning the final :class:`HttpResult`."""
-    last: HttpResult | None = None
-
-    def _attempt() -> HttpResult:
-        nonlocal last
-        res = client.fetch(method, url, headers=headers, follow_redirects=True)
-        last = res
-        if res.status in retry_statuses:
-            wait = parse_retry_after(res.headers.get("retry-after"), now=client.clock())
-            raise TryAgain(f"HTTP {res.status}", wait=wait)
-        return res
-
-    try:
-        return retry(
-            _attempt,
-            tries=client.tries,
-            cap=client.retry_cap,
-            sleep=client.sleep,
-        )
-    except (GaveUp, TooManyRedirects):
-        return last
 
 
 def _parse_content_range_total(header: str | None) -> int | None:
@@ -213,7 +176,7 @@ def fetch_elife_assets(
         sleep=sleep,
     )
     article_url = f"https://api.elifesciences.org/articles/{elife_id}"
-    article_res = _paced_request(client, "GET", article_url)
+    article_res = paced_request(client, "GET", article_url)
     if article_res is None or article_res.status != 200:
         return RouteResult(paper_key=key, route="elife", lost_items=1)
     try:
@@ -235,7 +198,7 @@ def fetch_elife_assets(
         if not iiif_uri:
             continue
         full_url = f"{iiif_uri.rstrip('/')}/full/full/0/default.jpg"
-        fig_res = _paced_request(client, "GET", full_url)
+        fig_res = paced_request(client, "GET", full_url)
         if fig_res is None or fig_res.status != 200:
             lost += 1
             continue
@@ -304,7 +267,7 @@ def fetch_elife_assets(
         if not safe_name(fname):
             fname = f"elife_{elife_id}_{idx}.bin"
 
-        head_res = _paced_request(client, "HEAD", uri)
+        head_res = paced_request(client, "HEAD", uri)
         h_status = head_res.status if head_res is not None else 500
         raw_len = (head_res.headers.get("content-length") if head_res is not None else None) or "0"
         declared_size = int(raw_len) if raw_len.isdigit() else 0
@@ -332,7 +295,7 @@ def fetch_elife_assets(
         if h_status >= 400 and h_status != 405:
             lost += 1
             continue
-        get_res = _paced_request(client, "GET", uri)
+        get_res = paced_request(client, "GET", uri)
         if get_res is None or get_res.status != 200:
             lost += 1
             continue
@@ -450,7 +413,7 @@ def fetch_plos_assets(
     )
     norm = norm_doi(doi)
     jats_url = f"https://journals.plos.org/{journal_slug}/article/file?id={norm}&type=manuscript"
-    jats_res = _paced_request(client, "GET", jats_url)
+    jats_res = paced_request(client, "GET", jats_url)
     if (
         jats_res is None
         or jats_res.status != 200
@@ -497,7 +460,7 @@ def fetch_plos_assets(
                 f"https://journals.plos.org/{journal_slug}/article/figure/image"
                 f"?size=original&id={asset_doi}"
             )
-            probe_res = _paced_request(
+            probe_res = paced_request(
                 client,
                 "GET",
                 fig_url,
@@ -523,7 +486,7 @@ def fetch_plos_assets(
                 )
                 continue
 
-            img_res = _paced_request(client, "GET", fig_url)
+            img_res = paced_request(client, "GET", fig_url)
             base_stem = asset_doi.rsplit("/", 1)[-1]
             ext = _MIME_TO_EXT.get(p_magic, ".tif")
             probe_fname = (
@@ -601,7 +564,7 @@ def fetch_plos_assets(
             f"https://journals.plos.org/{journal_slug}/article/file"
             f"?type=supplementary&id={asset_doi}"
         )
-        probe_res = _paced_request(
+        probe_res = paced_request(
             client,
             "GET",
             supp_url,
@@ -654,7 +617,7 @@ def fetch_plos_assets(
             deferred += 1
             continue
 
-        supp_res = _paced_request(client, "GET", supp_url)
+        supp_res = paced_request(client, "GET", supp_url)
         data = supp_res.body if (supp_res is not None and supp_res.status == 200) else b""
         ver = verify_asset(data, fname, "supplement")
         if ver.state == "lost":
@@ -776,7 +739,7 @@ def fetch_biorxiv_assets(
             {"query": f'DOI:"{norm}"', "format": "json", "resultType": "core"}
         )
         epmc_search = f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?{query}"
-        search_res = _paced_request(client, "GET", epmc_search)
+        search_res = paced_request(client, "GET", epmc_search)
         if search_res is not None and search_res.status == 200:
             try:
                 s_json = json.loads(search_res.body.decode("utf-8"))
@@ -792,7 +755,7 @@ def fetch_biorxiv_assets(
         epmc_xml_url = (
             f"https://www.ebi.ac.uk/europepmc/webservices/rest/{resolved_pmcid}/fullTextXML"
         )
-        xml_res = _paced_request(client, "GET", epmc_xml_url)
+        xml_res = paced_request(client, "GET", epmc_xml_url)
         if (
             xml_res is not None
             and xml_res.status == 200
@@ -835,7 +798,7 @@ def fetch_biorxiv_assets(
     # Fallback: paced bioRxiv metadata API + .full.pdf.
     version = "1"
     meta_url = f"https://api.biorxiv.org/details/biorxiv/{norm}"
-    meta_res = _paced_request(client, "GET", meta_url)
+    meta_res = paced_request(client, "GET", meta_url)
     if meta_res is not None and meta_res.status == 200:
         try:
             coll = json.loads(meta_res.body.decode("utf-8")).get("collection") or []
@@ -845,7 +808,7 @@ def fetch_biorxiv_assets(
             pass
 
     pdf_url = f"https://www.biorxiv.org/content/{norm}v{version}.full.pdf"
-    pdf_res = _paced_request(
+    pdf_res = paced_request(
         client,
         "GET",
         pdf_url,
@@ -899,7 +862,7 @@ def fetch_biorxiv_assets(
             {
                 "paper": key,
                 "item_id": item_id,
-                "item_type": _classify_bundle_label(cap)
+                "item_type": classify_bundle_label(cap)
                 if ("supp" in cap.lower() or "extended" in cap.lower() or " s" in cap.lower())
                 else "main_fig",
                 "label": cap,
@@ -928,7 +891,7 @@ def fetch_biorxiv_assets(
             {
                 "paper": key,
                 "item_id": canon,
-                "item_type": _classify_bundle_label(cited),
+                "item_type": classify_bundle_label(cited),
                 "label": cited,
                 "state": "declared_unavailable",
                 "discovered_from": "biorxiv_pdf_citation",

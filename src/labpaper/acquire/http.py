@@ -672,5 +672,40 @@ class PacedClient:
         return parsed if isinstance(parsed, dict) else {}
 
 
+def paced_request(
+    client: PacedClient,
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    retry_statuses: Collection[int] = RETRY_STATUSES,
+) -> HttpResult | None:
+    """Send a paced request following redirects and retrying transient statuses.
+
+    Returns the final :class:`HttpResult` (including non-200 responses after retries are
+    exhausted), or ``None`` if redirects or transport errors prevented any response.
+    """
+    last: HttpResult | None = None
+
+    def _attempt() -> HttpResult:
+        nonlocal last
+        res = client.fetch(method, url, headers=headers, follow_redirects=True)
+        last = res
+        if res.status in retry_statuses:
+            wait = parse_retry_after(res.headers.get("retry-after"), now=client.clock())
+            raise TryAgain(f"HTTP {res.status}", wait=wait)
+        return res
+
+    try:
+        return retry(
+            _attempt,
+            tries=client.tries,
+            cap=client.retry_cap,
+            sleep=client.sleep,
+        )
+    except (GaveUp, TooManyRedirects):
+        return last
+
+
 def _extract_headers(response: Response) -> dict[str, str]:
     return {name: val for name in _CAPTURE_HEADERS if (val := response.getheader(name)) is not None}

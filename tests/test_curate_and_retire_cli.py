@@ -187,7 +187,7 @@ def test_curate_demote_local_is_non_destructive_and_closes_lost_items(tmp_path: 
     tables.save(today)
 
     runner = CliRunner()
-    # Partial demote leaves lab_curated active -> stays priority, lost item stays open.
+    # Partial demote of lab_curated leaves promoted_geo and its PROMOTION_NOTE_ID active.
     res_part = runner.invoke(
         app,
         [
@@ -197,9 +197,9 @@ def test_curate_demote_local_is_non_destructive_and_closes_lost_items(tmp_path: 
             "--root",
             str(root),
             "--source-type",
-            "promoted_geo",
+            "lab_curated",
             "--note",
-            "remove promotion",
+            "remove manual add",
             "--actor",
             "bob",
         ],
@@ -208,6 +208,11 @@ def test_curate_demote_local_is_non_destructive_and_closes_lost_items(tmp_path: 
     out_part = json.loads(res_part.output)
     assert out_part["priority"] is True
     assert out_part["closed_lost_items"] == 0
+    mid = PaperTables.load(root, today)
+    assert any(
+        n["paper"] == key and n["note_id"] == "priority_promoted" and not n["deleted"]
+        for n in mid.curation_notes
+    )
 
     # Full demote clears remaining non-GEO source -> priority=False, closes lost, keeps PDF.
     res_full = runner.invoke(
@@ -238,7 +243,14 @@ def test_curate_demote_local_is_non_destructive_and_closes_lost_items(tmp_path: 
     assert items["fig_lost"]["state"] == "superseded"
     assert "no longer priority" in str(items["fig_lost"]["note"])
     assert items["fig_held"]["state"] == "held"
-    assert any(a["action"] == "demoted" and a["target_key"] == key for a in reloaded.curation_audit)
+    assert any(
+        a["action"] == "demoted" and a["target_key"] == key and a["role"] == "human"
+        for a in reloaded.curation_audit
+    )
+    assert any(
+        n["paper"] == key and n["note_id"] == "priority_promoted" and n["deleted"]
+        for n in reloaded.curation_notes
+    )
 
 
 def test_curate_tag_local_attaches_and_removes_collections_and_tags(tmp_path: Path) -> None:
@@ -734,6 +746,53 @@ def test_metadata_only_bucket_mode_roundtrips_curation_and_retirement_through_co
             ],
         )
         assert res_dup.exit_code == 1
+
+        # Bucket-only promote, tag, and note reject unknown paper keys without emitting batches.
+        for bad_batch, bad_argv in (
+            (
+                "b99-missing-promote",
+                [
+                    "curate",
+                    "promote",
+                    "39999999",
+                    "--bucket",
+                    "liulab-test",
+                    "--batch-id",
+                    "b99-missing-promote",
+                ],
+            ),
+            (
+                "b99-missing-tag",
+                [
+                    "curate",
+                    "tag",
+                    "39999999",
+                    "cohort-x",
+                    "--bucket",
+                    "liulab-test",
+                    "--batch-id",
+                    "b99-missing-tag",
+                ],
+            ),
+            (
+                "b99-missing-note",
+                [
+                    "curate",
+                    "note",
+                    "39999999",
+                    "Orphan note",
+                    "--bucket",
+                    "liulab-test",
+                    "--batch-id",
+                    "b99-missing-note",
+                ],
+            ),
+        ):
+            res_missing = runner.invoke(app, bad_argv)
+            assert res_missing.exit_code == 1, f"{bad_argv}: {res_missing.output}"
+            assert "error:" in res_missing.output
+            assert backend.head(f"inbox/lims/{bad_batch}/_READY.json") is None
+            assert backend.head(f"inbox/lims/{bad_batch}/delta.jsonl") is None
 
     assert backend.head("inbox/lims/b01-add/_READY.json") is not None
     assert backend.head("inbox/lims/b07-retire/_READY.json") is not None

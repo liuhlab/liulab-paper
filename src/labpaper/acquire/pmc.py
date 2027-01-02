@@ -79,7 +79,7 @@ DB_ACCESSION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_DOCTYPE_RE = re.compile(rb"<!DOCTYPE\b[^>]*>", re.IGNORECASE)
+_DOCTYPE_RE = re.compile(rb"<!DOCTYPE\b(?:\[[^\]]*\]|[^>])*>", re.IGNORECASE)
 _VERSION_KEY_RE = re.compile(r"^(PMC\d+)\.(\d+)/(.+)$", re.IGNORECASE)
 _SUPP_FIG_LABEL_RE = re.compile(r"^(?:fig(?:ure)?\.?\s*)?s\d+", re.IGNORECASE)
 _TABLE_EXTS = frozenset({".xlsx", ".xls", ".csv", ".tsv", ".tab"})

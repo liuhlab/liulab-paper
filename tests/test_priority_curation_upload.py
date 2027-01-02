@@ -256,6 +256,8 @@ def test_tail_range_zip_inspect_parses_central_directory_without_full_download()
         if "no-range" in url:
             return FakeResponse(b"", status=200, headers={"Content-Length": str(virtual_size)})
         if method == "HEAD":
+            if "no-head" in url:
+                return FakeResponse(b"Forbidden", status=403)
             return FakeResponse(
                 b"",
                 status=200,
@@ -288,6 +290,11 @@ def test_tail_range_zip_inspect_parses_central_directory_without_full_download()
     assert [m.name for m in members] == ["suppl/Table_S1.csv", "suppl/Table_S2.tsv"]
     assert all(isinstance(m, ZipMember) and m.uncompressed_size > 0 for m in members)
     assert [c["method"] for c in transport.calls] == ["HEAD", "GET"]
+
+    # Host rejecting HEAD with 403 falls back cleanly to GET Range: bytes=0-0.
+    members_no_head = tail_range_zip_inspect("https://repo.example/no-head.zip", transport)
+    assert members_no_head is not None
+    assert [m.name for m in members_no_head] == ["suppl/Table_S1.csv", "suppl/Table_S2.tsv"]
 
     # Host without Accept-Ranges: bytes returns None cleanly.
     assert tail_range_zip_inspect("https://repo.example/no-range.zip", transport) is None

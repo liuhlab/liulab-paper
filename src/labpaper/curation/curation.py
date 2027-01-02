@@ -22,6 +22,11 @@ from labpaper.store.release import (
     sync_priority_flags,
 )
 from labpaper.store.schemas import (
+    CURATION_NOTES,
+    PAPER_INFO,
+    PAPER_ITEMS,
+    PAPER_SOURCES,
+    PAPERS,
     SOURCE_TYPES,
     TableSpec,
     read_table,
@@ -117,6 +122,192 @@ def emit_curation_batch(
 
 def _resolve_existing_or_canonical(tables: PaperTables, paper: str) -> str:
     return tables.resolve_key(paper) or paper_key(paper)
+
+
+def _clean_actor(actor: str) -> str:
+    cleaned = actor.strip()
+    if not cleaned:
+        raise ValueError("actor cannot be empty")
+    return cleaned
+
+
+def _make_note_id(actor: str, ts: str, body: str, explicit_id: str | None = None) -> str:
+    if explicit_id:
+        return explicit_id
+    digest = hashlib.sha256(f"{actor}:{ts}:{body}".encode()).hexdigest()[:8]
+    return f"note:{ts}:{digest}"
+
+
+def _build_tag_note(
+    key: str,
+    label: str,
+    *,
+    kind: str,
+    remove: bool,
+    actor: str,
+    ts: str,
+) -> tuple[dict[str, Any], str]:
+    if kind not in ("collection", "tag"):
+        raise ValueError(f"kind must be 'collection' or 'tag', got {kind!r}")
+    cleaned = label.strip()
+    if not cleaned:
+        raise ValueError(f"{kind} name cannot be empty")
+    note_id = f"{kind}:{cleaned.lower()}"
+    row: dict[str, Any] = {
+        "paper": key,
+        "note_id": note_id,
+        "kind": kind,
+        "value": cleaned,
+        "author": actor,
+        "updated_at": ts,
+        "deleted": bool(remove),
+    }
+    action = f"{'remove' if remove else 'add'}_{kind}"
+    return row, action
+
+
+def _build_reading_note(
+    key: str,
+    body: str,
+    *,
+    actor: str,
+    ts: str,
+    note_id: str | None = None,
+) -> dict[str, Any]:
+    text = body.strip()
+    if not text:
+        raise ValueError("reading note body cannot be empty")
+    nid = _make_note_id(actor, ts, text, explicit_id=note_id)
+    return {
+        "paper": key,
+        "note_id": nid,
+        "kind": "note",
+        "value": text,
+        "author": actor,
+        "updated_at": ts,
+        "deleted": False,
+    }
+
+
+def _build_audit_row(
+    *,
+    ts: str,
+    actor: str,
+    target_table: str,
+    target_key: str,
+    action: str,
+    detail: dict[str, Any],
+    site: str = "local",
+    batch_id: str | None = None,
+    role: str = "human",
+) -> dict[str, Any]:
+    return {
+        "timestamp": ts,
+        "actor": actor,
+        "role": role,
+        "site": site,
+        "batch_id": batch_id,
+        "target_table": target_table,
+        "target_key": target_key,
+        "action": action,
+        "detail_json": json.dumps(detail, sort_keys=True),
+    }
+
+
+def _upsert_op(
+    table: str,
+    row: dict[str, Any],
+    *,
+    ts: str,
+    actor: str,
+    role: str = "human",
+) -> DeltaOp:
+    return DeltaOp(op="upsert", table=table, role=role, ts=ts, actor=actor, row=dict(row))
+
+
+def _audit_delta_op(
+    audit_row: dict[str, Any],
+    *,
+    ts: str,
+    actor: str,
+    site: str,
+    batch_id: str,
+    role: str = "human",
+) -> DeltaOp:
+    return DeltaOp(
+        op="append",
+        table="curation_audit",
+        role=role,
+        ts=ts,
+        actor=actor,
+        row={**audit_row, "role": role, "site": site, "batch_id": batch_id},
+    )
+
+
+def _resolve_existing_gcs_paper(
+    paper: str,
+    gcs_backend: GcsBackend | None,
+    specs: Sequence[TableSpec] = (PAPERS,),
+) -> tuple[str, dict[str, list[dict[str, Any]]]]:
+    if gcs_backend is None:
+        return paper_key(paper), {spec.name: [] for spec in specs}
+    _, gcs_tables = read_gcs_release_tables(gcs_backend, specs)
+    key, exists = resolve_key_in_rows(paper, gcs_tables[PAPERS.name])
+    if not exists:
+        raise KeyError(f"paper {key!r} does not exist")
+    return key, gcs_tables
+
+
+def _plan_demotion(
+    key: str,
+    paper_sources: Iterable[dict[str, Any]],
+    paper_items: Iterable[dict[str, Any]],
+    curation_notes: Iterable[dict[str, Any]],
+    *,
+    effective_types: set[str],
+    actor: str,
+    note: str | None,
+    ts: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Compute deactivated sources, soft-deleted promotion notes, closed lost items, and priority."""
+    deactivated_sources: list[dict[str, Any]] = []
+    updated_sources: list[dict[str, Any]] = []
+    for src in paper_sources:
+        if str(src["paper"]) != key:
+            continue
+        if src["source_type"] in effective_types and src.get("active") is not False:
+            updated = {**src, "active": False, "note": note or src.get("note")}
+            deactivated_sources.append(updated)
+            updated_sources.append(updated)
+        else:
+            updated_sources.append(dict(src))
+
+    deleted_promo_notes: list[dict[str, Any]] = []
+    if "promoted_geo" in effective_types:
+        for existing_note in curation_notes:
+            if (
+                str(existing_note["paper"]) == key
+                and existing_note["note_id"] == PROMOTION_NOTE_ID
+                and not existing_note.get("deleted")
+            ):
+                deleted_promo_notes.append(
+                    {
+                        **existing_note,
+                        "deleted": True,
+                        "author": actor,
+                        "updated_at": ts,
+                    }
+                )
+
+    still_priority = is_priority_paper(key, updated_sources)
+    closed_items: list[dict[str, Any]] = []
+    if not still_priority:
+        reason_note = f"demoted: {note}" if note else "demoted"
+        for item in paper_items:
+            if str(item["paper"]) == key and item.get("state") == "lost":
+                closed_items.append({**item, "state": "superseded", "note": reason_note})
+
+    return deactivated_sources, deleted_promo_notes, closed_items, still_priority
 
 
 def is_priority(tables: PaperTables, paper: str) -> bool:
@@ -285,17 +476,14 @@ def promote_paper(
         }
     )
     tables.append_audit(
-        {
-            "timestamp": ts,
-            "actor": actor,
-            "role": "curator",
-            "site": "local",
-            "batch_id": None,
-            "target_table": "papers",
-            "target_key": key,
-            "action": "priority_promoted",
-            "detail_json": json.dumps({"note": note}, sort_keys=True),
-        }
+        _build_audit_row(
+            ts=ts,
+            actor=actor,
+            target_table="papers",
+            target_key=key,
+            action="priority_promoted",
+            detail={"note": note},
+        )
     )
     return key
 
@@ -311,7 +499,8 @@ def demote_paper(
 ) -> int:
     """Non-destructively demote a priority paper without deleting any downloaded files.
 
-    Deactivates matching non-GEO ``paper_sources`` rows, recomputes ``priority``, closes
+    Deactivates matching non-GEO ``paper_sources`` rows, soft-deletes ``priority_promoted``
+    when ``promoted_geo`` is included in ``source_types``, recomputes ``priority``, closes
     open ``lost`` rows in ``paper_items`` (marking them ``superseded`` with a demotion note
     to preserve history) when no active non-GEO source remains, and appends an audit entry.
 
@@ -348,42 +537,38 @@ def demote_paper(
         set(NON_GEO_SOURCES) if source_types is None else set(source_types) & set(NON_GEO_SOURCES)
     )
 
-    for src in tables.sources_for(key):
-        if src["source_type"] in target_types and src.get("active") is not False:
-            tables.put_source({**src, "active": False, "note": note or src.get("note")})
+    deactivated_sources, deleted_promo_notes, closed_items, still_priority = _plan_demotion(
+        key,
+        tables.sources_for(key),
+        tables.items_for(key),
+        tables.curation_notes,
+        effective_types=target_types,
+        actor=actor,
+        note=note,
+        ts=ts,
+    )
+    for updated_src in deactivated_sources:
+        tables.put_source(updated_src)
+    for deleted_note in deleted_promo_notes:
+        tables.put_curation_note(deleted_note)
+    _sync_paper_priority(tables, key)
+    for closed_item in closed_items:
+        tables.put_item(closed_item)
 
-    for existing_note in list(tables.curation_notes):
-        if (
-            existing_note["paper"] == key
-            and existing_note["note_id"] == PROMOTION_NOTE_ID
-            and not existing_note.get("deleted")
-        ):
-            tables.put_curation_note(
-                {**existing_note, "deleted": True, "author": actor, "updated_at": ts}
-            )
-
-    reason_note = f"demoted: {note}" if note else "demoted"
-    still_priority, closed_lost = finalize_demotion(tables, key, reason=reason_note)
-
+    closed_lost = len(closed_items)
     tables.append_audit(
-        {
-            "timestamp": ts,
-            "actor": actor,
-            "role": "curator",
-            "site": "local",
-            "batch_id": None,
-            "target_table": "papers",
-            "target_key": key,
-            "action": "demoted",
-            "detail_json": json.dumps(
-                {
-                    "closed_lost_items": closed_lost,
-                    "still_priority": still_priority,
-                    "note": note,
-                },
-                sort_keys=True,
-            ),
-        }
+        _build_audit_row(
+            ts=ts,
+            actor=actor,
+            target_table="papers",
+            target_key=key,
+            action="demoted",
+            detail={
+                "closed_lost_items": closed_lost,
+                "still_priority": still_priority,
+                "note": note,
+            },
+        )
     )
     return closed_lost
 
@@ -407,39 +592,29 @@ def tag_paper(
     ValueError
         If ``kind`` is not ``"collection"`` or ``"tag"``, or the label is empty.
     """
-    if kind not in ("collection", "tag"):
-        raise ValueError(f"kind must be 'collection' or 'tag', got {kind!r}")
     key = _resolve_existing_or_canonical(tables, paper)
     if key not in tables.papers:
         raise KeyError(f"paper {key!r} does not exist")
-    label = collection_or_tag.strip()
-    if not label:
-        raise ValueError(f"{kind} name cannot be empty")
     ts = now or utc_stamp()
-    note_id = f"{kind}:{label.lower()}"
-    tables.put_curation_note(
-        {
-            "paper": key,
-            "note_id": note_id,
-            "kind": kind,
-            "value": label,
-            "author": actor,
-            "updated_at": ts,
-            "deleted": bool(remove),
-        }
+    note_row, action = _build_tag_note(
+        key,
+        collection_or_tag,
+        kind=kind,
+        remove=remove,
+        actor=actor,
+        ts=ts,
     )
+    note_id = str(note_row["note_id"])
+    tables.put_curation_note(note_row)
     tables.append_audit(
-        {
-            "timestamp": ts,
-            "actor": actor,
-            "role": "curator",
-            "site": "local",
-            "batch_id": None,
-            "target_table": "curation_notes",
-            "target_key": f"{key}/{note_id}",
-            "action": f"{'remove' if remove else 'add'}_{kind}",
-            "detail_json": json.dumps({"value": label}, sort_keys=True),
-        }
+        _build_audit_row(
+            ts=ts,
+            actor=actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{note_id}",
+            action=action,
+            detail={"value": note_row["value"]},
+        )
     )
     return next(n for n in tables.curation_notes if n["paper"] == key and n["note_id"] == note_id)
 
@@ -465,35 +640,19 @@ def add_reading_note(
     key = _resolve_existing_or_canonical(tables, paper)
     if key not in tables.papers:
         raise KeyError(f"paper {key!r} does not exist")
-    text = body.strip()
-    if not text:
-        raise ValueError("reading note body cannot be empty")
     ts = now or utc_stamp()
-    digest = hashlib.sha256(f"{actor}:{ts}:{text}".encode()).hexdigest()[:8]
-    nid = note_id or f"note:{ts}:{digest}"
-    tables.put_curation_note(
-        {
-            "paper": key,
-            "note_id": nid,
-            "kind": "note",
-            "value": text,
-            "author": actor,
-            "updated_at": ts,
-            "deleted": False,
-        }
-    )
+    note_row = _build_reading_note(key, body, actor=actor, ts=ts, note_id=note_id)
+    nid = str(note_row["note_id"])
+    tables.put_curation_note(note_row)
     tables.append_audit(
-        {
-            "timestamp": ts,
-            "actor": actor,
-            "role": "curator",
-            "site": "local",
-            "batch_id": None,
-            "target_table": "curation_notes",
-            "target_key": f"{key}/{nid}",
-            "action": "add_note",
-            "detail_json": json.dumps({"length": len(text)}, sort_keys=True),
-        }
+        _build_audit_row(
+            ts=ts,
+            actor=actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{nid}",
+            action="add_note",
+            detail={"length": len(str(note_row["value"]))},
+        )
     )
     return next(n for n in tables.curation_notes if n["paper"] == key and n["note_id"] == nid)
 
@@ -575,16 +734,630 @@ def add_manual_paper(
         add_reading_note(tables, key, note, actor=actor, now=ts)
 
     tables.append_audit(
-        {
-            "timestamp": ts,
-            "actor": actor,
-            "role": "curator",
-            "site": "local",
-            "batch_id": None,
-            "target_table": "papers",
-            "target_key": key,
-            "action": "manual_add",
-            "detail_json": json.dumps({"title": title}, sort_keys=True),
-        }
+        _build_audit_row(
+            ts=ts,
+            actor=actor,
+            target_table="papers",
+            target_key=key,
+            action="manual_add",
+            detail={"title": title},
+        )
     )
     return key
+
+
+def curate_add(
+    tables: PaperTables | None,
+    identifier: str | None = None,
+    *,
+    title: str | None = None,
+    actor: str = "curator",
+    collections: Iterable[str] = (),
+    tags: Iterable[str] = (),
+    note: str | None = None,
+    today: dt.date | None = None,
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode manual paper addition across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    day = today if today is not None else dt.datetime.now(dt.UTC).date()
+    ts = now or utc_stamp()
+    col_list = list(collections)
+    tag_list = list(tags)
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+    ops: list[DeltaOp] = []
+
+    if tables is not None:
+        existed = identifier is not None and (tables.resolve_key(identifier) in tables.papers)
+        prev_audit_len = len(tables.curation_audit)
+        key = add_manual_paper(
+            tables,
+            identifier,
+            title=title,
+            actor=clean_actor,
+            collections=col_list,
+            tags=tag_list,
+            note=note,
+            today=day,
+            now=ts,
+        )
+        if emit_batch:
+            assert resolved_batch_id is not None
+            if not existed:
+                ops.append(_upsert_op("papers", tables.papers[key], ts=ts, actor=clean_actor))
+            if title is not None and key in tables.info:
+                ops.append(_upsert_op("paper_info", tables.info[key], ts=ts, actor=clean_actor))
+            src_id = f"manual:{clean_actor}"
+            for src in tables.sources_for(key):
+                if src["source_type"] == "lab_curated" and src["source_id"] == src_id:
+                    ops.append(_upsert_op("paper_sources", src, ts=ts, actor=clean_actor))
+            for note_row in tables.curation_notes:
+                if note_row["paper"] == key and note_row.get("updated_at") == ts:
+                    ops.append(_upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor))
+            for audit_row in tables.curation_audit[prev_audit_len:]:
+                ops.append(
+                    _audit_delta_op(
+                        audit_row,
+                        ts=ts,
+                        actor=clean_actor,
+                        site=site,
+                        batch_id=resolved_batch_id,
+                    )
+                )
+    else:
+        assert resolved_batch_id is not None
+        existed = False
+        existing_info: dict[str, Any] = {}
+        if identifier is None:
+            key = new_local_key()
+        elif gcs_backend is not None:
+            _, gcs_tables = read_gcs_release_tables(gcs_backend, (PAPERS, PAPER_INFO))
+            key, existed = resolve_key_in_rows(identifier, gcs_tables[PAPERS.name])
+            for info_row in gcs_tables[PAPER_INFO.name]:
+                if str(info_row["paper"]) == key:
+                    existing_info = dict(info_row)
+                    break
+        else:
+            key = paper_key(identifier)
+
+        is_pmid = key.isdigit()
+        is_doi = not is_pmid and not is_local_key(key)
+        pmid_val = int(key) if is_pmid else None
+        doi_val = key if is_doi else None
+
+        if not existed:
+            ops.append(
+                _upsert_op(
+                    "papers",
+                    {
+                        "paper": key,
+                        "pmid": pmid_val,
+                        "doi": doi_val,
+                        "added": day,
+                        "priority": True,
+                    },
+                    ts=ts,
+                    actor=clean_actor,
+                )
+            )
+        if title is not None:
+            ops.append(
+                _upsert_op(
+                    "paper_info",
+                    {
+                        **existing_info,
+                        "paper": key,
+                        "pmid": existing_info.get("pmid") or pmid_val,
+                        "doi": existing_info.get("doi") or doi_val,
+                        "title": title,
+                    },
+                    ts=ts,
+                    actor=clean_actor,
+                )
+            )
+        ops.append(
+            _upsert_op(
+                "paper_sources",
+                {
+                    "paper": key,
+                    "source_type": "lab_curated",
+                    "source_id": f"manual:{clean_actor}",
+                    "active": True,
+                    "added": day,
+                    "added_by": clean_actor,
+                    "note": note,
+                },
+                ts=ts,
+                actor=clean_actor,
+            )
+        )
+        for kind_name, labels in (("collection", col_list), ("tag", tag_list)):
+            for raw_label in labels:
+                note_row, action = _build_tag_note(
+                    key,
+                    raw_label,
+                    kind=kind_name,
+                    remove=False,
+                    actor=clean_actor,
+                    ts=ts,
+                )
+                ops.append(_upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor))
+                ops.append(
+                    _audit_delta_op(
+                        _build_audit_row(
+                            ts=ts,
+                            actor=clean_actor,
+                            target_table="curation_notes",
+                            target_key=f"{key}/{note_row['note_id']}",
+                            action=action,
+                            detail={"value": note_row["value"]},
+                        ),
+                        ts=ts,
+                        actor=clean_actor,
+                        site=site,
+                        batch_id=resolved_batch_id,
+                    )
+                )
+        if note:
+            reading_row = _build_reading_note(key, note, actor=clean_actor, ts=ts)
+            ops.append(_upsert_op("curation_notes", reading_row, ts=ts, actor=clean_actor))
+            ops.append(
+                _audit_delta_op(
+                    _build_audit_row(
+                        ts=ts,
+                        actor=clean_actor,
+                        target_table="curation_notes",
+                        target_key=f"{key}/{reading_row['note_id']}",
+                        action="add_note",
+                        detail={"length": len(str(reading_row["value"]))},
+                    ),
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                )
+            )
+        ops.append(
+            _audit_delta_op(
+                _build_audit_row(
+                    ts=ts,
+                    actor=clean_actor,
+                    target_table="papers",
+                    target_key=key,
+                    action="manual_add",
+                    detail={"title": title},
+                ),
+                ts=ts,
+                actor=clean_actor,
+                site=site,
+                batch_id=resolved_batch_id,
+            )
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "paper_key": key,
+        "priority": True,
+    }
+
+
+def curate_promote(
+    tables: PaperTables | None,
+    paper: str,
+    *,
+    actor: str = "curator",
+    note: str | None = None,
+    today: dt.date | None = None,
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode priority promotion across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    day = today if today is not None else dt.datetime.now(dt.UTC).date()
+    ts = now or utc_stamp()
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+    ops: list[DeltaOp] = []
+
+    if tables is not None:
+        key = promote_paper(tables, paper, actor=clean_actor, note=note, today=day, now=ts)
+        if emit_batch:
+            assert resolved_batch_id is not None
+            src_id = f"promoted:{clean_actor}"
+            for src in tables.sources_for(key):
+                if src["source_type"] == "promoted_geo" and src["source_id"] == src_id:
+                    ops.append(_upsert_op("paper_sources", src, ts=ts, actor=clean_actor))
+            for note_row in tables.curation_notes:
+                if note_row["paper"] == key and note_row["note_id"] == PROMOTION_NOTE_ID:
+                    ops.append(_upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor))
+            ops.append(
+                _audit_delta_op(
+                    tables.curation_audit[-1],
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                )
+            )
+    else:
+        assert resolved_batch_id is not None
+        key, _ = _resolve_existing_gcs_paper(paper, gcs_backend)
+        ops.extend(
+            [
+                _upsert_op(
+                    "paper_sources",
+                    {
+                        "paper": key,
+                        "source_type": "promoted_geo",
+                        "source_id": f"promoted:{clean_actor}",
+                        "active": True,
+                        "added": day,
+                        "added_by": clean_actor,
+                        "note": note,
+                    },
+                    ts=ts,
+                    actor=clean_actor,
+                ),
+                _upsert_op(
+                    "curation_notes",
+                    {
+                        "paper": key,
+                        "note_id": PROMOTION_NOTE_ID,
+                        "kind": "promotion",
+                        "value": note or PROMOTION_NOTE_ID,
+                        "author": clean_actor,
+                        "updated_at": ts,
+                        "deleted": False,
+                    },
+                    ts=ts,
+                    actor=clean_actor,
+                ),
+                _audit_delta_op(
+                    _build_audit_row(
+                        ts=ts,
+                        actor=clean_actor,
+                        target_table="papers",
+                        target_key=key,
+                        action="priority_promoted",
+                        detail={"note": note},
+                    ),
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                ),
+            ]
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "paper_key": key,
+        "priority": True,
+    }
+
+
+def curate_demote(
+    tables: PaperTables | None,
+    paper: str,
+    *,
+    actor: str = "curator",
+    note: str | None = None,
+    source_types: Collection[str] | None = None,
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode non-destructive demotion across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    if source_types is not None:
+        unknown = set(source_types) - set(NON_GEO_SOURCES)
+        if unknown:
+            raise ValueError(
+                f"invalid non-GEO source_type {sorted(unknown)}; "
+                f"expected subset of {sorted(NON_GEO_SOURCES)}"
+            )
+        effective_types = set(source_types)
+    else:
+        effective_types = set(NON_GEO_SOURCES)
+
+    ts = now or utc_stamp()
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+
+    if tables is not None:
+        key = _resolve_existing_or_canonical(tables, paper)
+        if key not in tables.papers:
+            raise KeyError(f"paper {key!r} does not exist")
+        deactivated_sources, deleted_promo_notes, closed_items, still_priority = _plan_demotion(
+            key,
+            tables.sources_for(key),
+            tables.items_for(key),
+            tables.curation_notes,
+            effective_types=effective_types,
+            actor=clean_actor,
+            note=note,
+            ts=ts,
+        )
+        for updated_src in deactivated_sources:
+            tables.put_source(updated_src)
+        for deleted_note in deleted_promo_notes:
+            tables.put_curation_note(deleted_note)
+        _sync_paper_priority(tables, key)
+        for closed_item in closed_items:
+            tables.put_item(closed_item)
+        audit_row = _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="papers",
+            target_key=key,
+            action="demoted",
+            detail={
+                "closed_lost_items": len(closed_items),
+                "still_priority": still_priority,
+                "note": note,
+            },
+        )
+        tables.append_audit(audit_row)
+    else:
+        if gcs_backend is None:
+            raise ValueError("curate demote requires --root or --bucket")
+        key, gcs_tables = _resolve_existing_gcs_paper(
+            paper,
+            gcs_backend,
+            (PAPERS, PAPER_SOURCES, PAPER_ITEMS, CURATION_NOTES),
+        )
+        deactivated_sources, deleted_promo_notes, closed_items, still_priority = _plan_demotion(
+            key,
+            gcs_tables[PAPER_SOURCES.name],
+            gcs_tables[PAPER_ITEMS.name],
+            gcs_tables[CURATION_NOTES.name],
+            effective_types=effective_types,
+            actor=clean_actor,
+            note=note,
+            ts=ts,
+        )
+        audit_row = _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="papers",
+            target_key=key,
+            action="demoted",
+            detail={
+                "closed_lost_items": len(closed_items),
+                "still_priority": still_priority,
+                "note": note,
+            },
+        )
+
+    ops: list[DeltaOp] = []
+    if emit_batch:
+        assert resolved_batch_id is not None
+        ops.extend(
+            _upsert_op("paper_sources", src, ts=ts, actor=clean_actor)
+            for src in deactivated_sources
+        )
+        ops.extend(
+            _upsert_op("curation_notes", n, ts=ts, actor=clean_actor) for n in deleted_promo_notes
+        )
+        ops.extend(
+            _upsert_op("paper_items", item, ts=ts, actor=clean_actor) for item in closed_items
+        )
+        ops.append(
+            _audit_delta_op(
+                audit_row,
+                ts=ts,
+                actor=clean_actor,
+                site=site,
+                batch_id=resolved_batch_id,
+            )
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "closed_lost_items": len(closed_items),
+        "paper_key": key,
+        "priority": still_priority,
+    }
+
+
+def curate_tag(
+    tables: PaperTables | None,
+    paper: str,
+    label: str,
+    *,
+    kind: str = "collection",
+    remove: bool = False,
+    actor: str = "curator",
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode collection/tag update across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    ts = now or utc_stamp()
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+
+    if tables is not None:
+        note_row = tag_paper(
+            tables,
+            paper,
+            label,
+            kind=kind,
+            remove=remove,
+            actor=clean_actor,
+            now=ts,
+        )
+        key = str(note_row["paper"])
+        audit_row = tables.curation_audit[-1]
+    else:
+        key, _ = _resolve_existing_gcs_paper(paper, gcs_backend)
+        note_row, action = _build_tag_note(
+            key,
+            label,
+            kind=kind,
+            remove=remove,
+            actor=clean_actor,
+            ts=ts,
+        )
+        audit_row = _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{note_row['note_id']}",
+            action=action,
+            detail={"value": note_row["value"]},
+        )
+
+    ops: list[DeltaOp] = []
+    if emit_batch:
+        assert resolved_batch_id is not None
+        ops.extend(
+            [
+                _upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor),
+                _audit_delta_op(
+                    audit_row,
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                ),
+            ]
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "deleted": bool(remove),
+        "kind": kind,
+        "note_id": note_row["note_id"],
+        "paper_key": key,
+        "value": note_row["value"],
+    }
+
+
+def curate_note(
+    tables: PaperTables | None,
+    paper: str,
+    body: str,
+    *,
+    actor: str = "curator",
+    note_id: str | None = None,
+    now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+) -> dict[str, Any]:
+    """Dual-mode reading note update across local tables and/or GCS/local inbox batches."""
+    clean_actor = _clean_actor(actor)
+    ts = now or utc_stamp()
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("curate") if emit_batch else None)
+
+    if tables is not None:
+        note_row = add_reading_note(
+            tables,
+            paper,
+            body,
+            actor=clean_actor,
+            note_id=note_id,
+            now=ts,
+        )
+        key = str(note_row["paper"])
+        audit_row = tables.curation_audit[-1]
+    else:
+        key, _ = _resolve_existing_gcs_paper(paper, gcs_backend)
+        note_row = _build_reading_note(key, body, actor=clean_actor, ts=ts, note_id=note_id)
+        audit_row = _build_audit_row(
+            ts=ts,
+            actor=clean_actor,
+            target_table="curation_notes",
+            target_key=f"{key}/{note_row['note_id']}",
+            action="add_note",
+            detail={"length": len(str(note_row["value"]))},
+        )
+
+    ops: list[DeltaOp] = []
+    if emit_batch:
+        assert resolved_batch_id is not None
+        ops.extend(
+            [
+                _upsert_op("curation_notes", note_row, ts=ts, actor=clean_actor),
+                _audit_delta_op(
+                    audit_row,
+                    ts=ts,
+                    actor=clean_actor,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                ),
+            ]
+        )
+
+    emitted_id, batch_dir = emit_curation_batch(
+        ops,
+        inbox_root=inbox_root,
+        gcs_backend=gcs_backend,
+        site=site,
+        batch_id=resolved_batch_id,
+        role="human",
+        created_at=ts,
+    )
+    return {
+        "batch_dir": str(batch_dir) if batch_dir is not None else None,
+        "batch_id": emitted_id,
+        "note_id": note_row["note_id"],
+        "paper_key": key,
+        "value": note_row["value"],
+    }

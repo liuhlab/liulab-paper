@@ -153,7 +153,8 @@ Four boundaries keep the package lean and safe for downstream tools:
   such as `seqforge` and `liulab-lims` can read releases, extract JATS text, and export
   subsets without installing CLI or cloud packages.
 - **Optional `[pdf]` extra.** `pymupdf` and `pillow` stay inside lazy function imports in
-  `read/text.py` and `curation/verify.py`. Lean installs never pull them.
+  `read/text.py`, `curation/verify.py`, and `curation/assets.py`. Lean installs never pull
+  them.
 - **Strict CLI isolation and zero `labdata` import.** All Typer commands live under `cli/`
   and share one GCS option factory. `links.py` defines `LinkFeed` and `FileLinkFeed` so
   `labpaper` never imports `labdata`.

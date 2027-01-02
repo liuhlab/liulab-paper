@@ -427,6 +427,8 @@ def test_elife_and_plos_routes_use_paced_client_and_priority_only_tail_range_zip
         if "type=manuscript" in url:
             return FakeResponse(plos_jats, headers={"Content-Type": "application/xml"})
         if "type=supplementary" in url:
+            if method == "HEAD":
+                return FakeResponse(b"Forbidden", status=403)
             if method == "GET" and headers.get("Range") == "bytes=0-1023":
                 return FakeResponse(
                     zip_bytes[:1024],
@@ -506,7 +508,10 @@ def test_elife_and_plos_routes_use_paced_client_and_priority_only_tail_range_zip
     pb_file = next(f for f in tables.files_for(plos_bulk) if f["name"] == "plos_bundle.zip")
     assert pp_file["archive_members"] == ["bundle/table_s1.csv"]
     assert pb_file["archive_members"] is None
-    # Bulk PLOS call issued no HEAD tail-range inspection probes.
+    # PLOS never relies on HEAD (which PLOS rejects with 403), neither for priority nor bulk.
+    assert not any(
+        c["method"] == "HEAD" and "journals.plos.org" in c["url"] for c in transport.calls
+    )
     assert not any(c["method"] == "HEAD" for c in transport.calls[calls_before_bulk:])
 
 

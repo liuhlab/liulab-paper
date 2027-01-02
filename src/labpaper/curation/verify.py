@@ -59,7 +59,7 @@ PDF_HELD_EFFECTIVE_DPI = 250.0
 #: Minimum computed effective DPI below which a PDF figure is ``lost``.
 PDF_DEGRADED_EFFECTIVE_DPI = 120.0
 
-_DOCTYPE_RE = re.compile(rb"<!DOCTYPE\b[^>]*>", re.IGNORECASE)
+_DOCTYPE_RE = re.compile(rb"<!DOCTYPE\b(?:\[[^\]]*\]|[^>])*>", re.IGNORECASE)
 _PDF_MAIN_OR_ED_CAPTION_RE = re.compile(
     r"^(Extended\s+Data\s+Fig(?:ure)?\.?\s*\d+|Fig(?:ure)?\.?\s*\d+)\b",
     re.IGNORECASE | re.MULTILINE,
@@ -575,6 +575,13 @@ def _parse_central_directory(cd_buf: bytes) -> list[ZipMember]:
     return members
 
 
+def _parse_content_range_total(header: str | None) -> int | None:
+    if not header or "/" not in header:
+        return None
+    tail = header.rsplit("/", 1)[-1].strip()
+    return int(tail) if tail.isdigit() else None
+
+
 def _probe_request(
     transport: Transport | PacedClient,
     method: str,
@@ -602,7 +609,7 @@ def _probe_request(
         body = resp.read()
         resp_headers = {
             name: val
-            for name in ("content-length", "accept-ranges")
+            for name in ("content-length", "accept-ranges", "content-range")
             if (val := resp.getheader(name)) is not None
         }
         return resp.status, final_url, body, resp_headers
@@ -612,16 +619,19 @@ def tail_range_zip_inspect(
     url: str,
     transport: Transport | PacedClient,
     *,
+    known_size: int | None = None,
     limiter: RateLimiter | None = None,
     timeout: float = 30.0,
     headers: Mapping[str, str] | None = None,
 ) -> list[ZipMember] | None:
     r"""Inspect a remote ZIP archive's members via ~65 KB tail HTTP ``Range`` requests.
 
-    Issues ``HEAD`` to confirm ``Content-Length > 0`` and ``Accept-Ranges: bytes``, fetches
-    at most 64 KiB from the tail to locate the ZIP End-of-Central-Directory (``PK\x05\x06``),
-    fetches the exact Central Directory byte range if it extends before the tail window, and
-    parses ``PK\x01\x02`` entries without downloading the full archive.
+    When ``known_size`` is positive, skips ``HEAD`` and requests the tail 64 KiB directly.
+    Otherwise issues ``HEAD`` to confirm ``Content-Length > 0`` and ``Accept-Ranges: bytes``,
+    falling back to a ``GET Range: bytes=0-0`` probe when a host rejects ``HEAD`` with HTTP
+    403 or 405. Locates the ZIP End-of-Central-Directory (``PK\x05\x06``), fetches the exact
+    Central Directory byte range if it extends before the tail window, and parses
+    ``PK\x01\x02`` entries without downloading the full archive.
 
     Parameters
     ----------
@@ -629,6 +639,8 @@ def tail_range_zip_inspect(
         Remote ZIP or OOXML archive URL.
     transport : Transport or PacedClient
         HTTP transport or paced client used for ``HEAD`` and ``Range`` ``GET`` calls.
+    known_size : int, optional
+        Pre-discovered remote archive byte length; when positive, skips ``HEAD``.
     limiter : RateLimiter, optional
         Optional rate limiter used when ``transport`` is a bare :class:`Transport`.
     timeout : float
@@ -645,31 +657,54 @@ def tail_range_zip_inspect(
     from labpaper.acquire.http import USER_AGENT
 
     base_headers = {"User-Agent": USER_AGENT, **dict(headers or {})}
-    try:
-        status, final_url, _, head_headers = _probe_request(
-            transport,
-            "HEAD",
-            url,
-            headers=base_headers,
-            limiter=limiter,
-            timeout=timeout,
-        )
-        if status != 200:
+    final_url = url
+    if known_size is not None and known_size > 0:
+        size = known_size
+    else:
+        try:
+            status, final_url, _, head_headers = _probe_request(
+                transport,
+                "HEAD",
+                url,
+                headers=base_headers,
+                limiter=limiter,
+                timeout=timeout,
+            )
+        except Exception:
             return None
-        raw_len = head_headers.get("content-length") or "0"
-        size = int(raw_len) if raw_len.isdigit() else 0
-        accept_ranges = (head_headers.get("accept-ranges") or "").lower()
-    except Exception:
-        return None
 
-    if size <= 0 or "bytes" not in accept_ranges:
-        return None
+        if status == 200:
+            raw_len = head_headers.get("content-length") or "0"
+            size = int(raw_len) if raw_len.isdigit() else 0
+            accept_ranges = (head_headers.get("accept-ranges") or "").lower()
+            if size <= 0 or "bytes" not in accept_ranges:
+                return None
+        elif status in (403, 405):
+            try:
+                p_status, final_url, _, p_headers = _probe_request(
+                    transport,
+                    "GET",
+                    url,
+                    headers={**base_headers, "Range": "bytes=0-0"},
+                    limiter=limiter,
+                    timeout=timeout,
+                )
+            except Exception:
+                return None
+            if p_status != 206:
+                return None
+            parsed_total = _parse_content_range_total(p_headers.get("content-range"))
+            if parsed_total is None or parsed_total <= 0:
+                return None
+            size = parsed_total
+        else:
+            return None
 
     tail_len = min(size, TAIL_RANGE_BYTES)
     start = size - tail_len
     range_headers = {**base_headers, "Range": f"bytes={start}-{size - 1}"}
     try:
-        t_status, _, tail, _ = _probe_request(
+        t_status, final_url, tail, _ = _probe_request(
             transport,
             "GET",
             final_url,
@@ -693,8 +728,9 @@ def tail_range_zip_inspect(
     if cd_size > _MAX_CENTRAL_DIRECTORY_BYTES or cd_offset + cd_size > size:
         return None
 
-    if cd_offset >= start and (cd_offset - start + cd_size) <= len(tail):
-        cd_buf = tail[cd_offset - start : cd_offset - start + cd_size]
+    window_start = 0 if (t_status == 200 and len(tail) == size) else start
+    if cd_offset >= window_start and (cd_offset - window_start + cd_size) <= len(tail):
+        cd_buf = tail[cd_offset - window_start : cd_offset - window_start + cd_size]
     else:
         cd_headers = {**base_headers, "Range": f"bytes={cd_offset}-{cd_offset + cd_size - 1}"}
         try:

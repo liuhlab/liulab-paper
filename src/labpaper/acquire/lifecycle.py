@@ -362,22 +362,11 @@ class StoreLifecycle:
         """Run the priority-ordered daily pass under ``store_lock`` with journaling and commit."""
         day = _today_utc(today)
         with self._locked_tables("daily", day, journal=True) as tables:
-            client = openalex
-            if client is None:
-                resolved_accounts = load_accounts() if accounts is None else accounts
-                oa_lim = (
-                    openalex_limiter
-                    if openalex_limiter is not None
-                    else RateLimiter(5.0, 1, sleep=self._sleep)
-                )
-                client = OpenAlexClient(
-                    self.transport,
-                    oa_lim,
-                    accounts=resolved_accounts,
-                    traffic=self._traffic,
-                    timeout=self._timeout,
-                    sleep=self._sleep,
-                )
+            client = self._make_openalex(
+                openalex,
+                accounts=accounts,
+                limiter=openalex_limiter,
+            )
             h_lim = (
                 host_limiter if host_limiter is not None else RateLimiter(1.0, 1, sleep=self._sleep)
             )

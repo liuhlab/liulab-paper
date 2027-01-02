@@ -309,7 +309,7 @@ def enrich_metadata(
                     rec is not None
                     and rec.pmid
                     and rec.pmid.isdigit()
-                    and not is_placeholder(rec.pmid, ())
+                    and not is_placeholder(rec.pmid, ("idconv",))
                 ):
                     if rec.pmcid and not row.get("pmcid"):
                         tables.put_paper({**row, "pmcid": rec.pmcid})
@@ -372,7 +372,7 @@ def enrich_metadata(
                         not key.isdigit()
                         and work.pmid
                         and work.pmid.isdigit()
-                        and not is_placeholder(work.pmid, ())
+                        and not is_placeholder(work.pmid, ("openalex",))
                     ):
                         old_key = key
                         key = _rekey(old_key, work.pmid, own_doi=work.doi or doi)

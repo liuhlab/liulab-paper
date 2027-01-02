@@ -295,8 +295,9 @@ def test_deferred_asset_policy_tail_range_zip_only_for_priority_papers(tmp_path:
     assert prio_res is not None
     assert prio_res.reason == f"size>{PRIORITY_SUPPLEMENT_CAP_BYTES}"
     assert prio_res.archive_members == ("data/matrix.tsv", "data/readme.txt")
-    assert [c["method"] for c in prio_transport.calls] == ["HEAD", "GET"]
-    assert prio_client.traffic.requests.total() == 2
+    # Size is already known, so tail_range_zip_inspect skips HEAD and issues only the tail GET.
+    assert [c["method"] for c in prio_transport.calls] == ["GET"]
+    assert prio_client.traffic.requests.total() == 1
 
     # 2. Bulk GEO paper oversized .zip (even >100 MiB) -> deferred with ZERO Range probes.
     bulk_transport = FakeTransport(handler)
