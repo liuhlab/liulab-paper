@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -60,6 +61,9 @@ HttpTransportFactory = Callable[[], Transport]
 #: Factory signature producing an :class:`labpaper.sync.gcs.RcloneRunner`.
 RcloneFactory = Callable[[], RcloneRunner]
 
+#: Sleep callable signature used by paced HTTP/acquisition CLI commands.
+SleepFn = Callable[[float], None]
+
 
 def default_gcs_backend(
     bucket: str,
@@ -89,6 +93,12 @@ def default_rclone_runner() -> RcloneRunner:
 _gcs_backend_factory: GcsBackendFactory = default_gcs_backend
 _http_transport_factory: HttpTransportFactory = default_http_transport
 _rclone_factory: RcloneFactory = default_rclone_runner
+_sleep_fn: SleepFn = time.sleep
+
+
+def cli_sleep() -> SleepFn:
+    """Return the active sleep function used by scheduled CLI runners."""
+    return _sleep_fn
 
 
 def make_gcs_backend(
@@ -134,24 +144,29 @@ def use_cli_factories(
     gcs_backend: GcsBackendFactory | None = None,
     http_transport: HttpTransportFactory | None = None,
     rclone: RcloneFactory | None = None,
+    sleep: SleepFn | None = None,
 ) -> Iterator[None]:
     """Temporarily override CLI backend/transport factories for offline testing."""
-    global _gcs_backend_factory, _http_transport_factory, _rclone_factory
+    global _gcs_backend_factory, _http_transport_factory, _rclone_factory, _sleep_fn
     prev_gcs = _gcs_backend_factory
     prev_http = _http_transport_factory
     prev_rclone = _rclone_factory
+    prev_sleep = _sleep_fn
     if gcs_backend is not None:
         _gcs_backend_factory = gcs_backend
     if http_transport is not None:
         _http_transport_factory = http_transport
     if rclone is not None:
         _rclone_factory = rclone
+    if sleep is not None:
+        _sleep_fn = sleep
     try:
         yield
     finally:
         _gcs_backend_factory = prev_gcs
         _http_transport_factory = prev_http
         _rclone_factory = prev_rclone
+        _sleep_fn = prev_sleep
 
 
 def read_keys(keys_file: Path | None, key: list[str] | None) -> list[str]:
@@ -179,6 +194,8 @@ __all__ = [
     "HttpTransportFactory",
     "OptionalGcsBucketOpt",
     "RcloneFactory",
+    "SleepFn",
+    "cli_sleep",
     "default_gcs_backend",
     "default_http_transport",
     "default_rclone_runner",

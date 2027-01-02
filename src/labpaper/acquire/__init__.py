@@ -43,6 +43,7 @@ from labpaper.acquire.ladder import (
     standing,
 )
 from labpaper.acquire.lifecycle import (
+    DailyPipelineResult,
     LinkSyncResult,
     StoreLifecycle,
 )
@@ -65,6 +66,13 @@ from labpaper.acquire.openalex import (
     reconstruct_abstract,
     save_accounts,
     short_openalex_id,
+)
+from labpaper.acquire.orchestrate import (
+    OPEN_ITEM_STATES,
+    EnrichResult,
+    PriorityAssetsResult,
+    enrich_metadata,
+    run_priority_assets,
 )
 from labpaper.acquire.pmc import (
     BUCKET_URL,
@@ -135,6 +143,7 @@ __all__ = [
     "MOVED",
     "NOT_PAPERS",
     "OPENALEX_KEYS_ENV",
+    "OPEN_ITEM_STATES",
     "PRIORITY_SUPPLEMENT_MAX_BYTES",
     "RETRY_STATUSES",
     "SPENT_OUTCOMES",
@@ -144,8 +153,10 @@ __all__ = [
     "VIDEO_EXTS",
     "XLINK_HREF",
     "Account",
+    "DailyPipelineResult",
     "DailySummary",
     "DataCiteSupplement",
+    "EnrichResult",
     "GaveUp",
     "HttpResult",
     "HttpTransport",
@@ -159,6 +170,7 @@ __all__ = [
     "OpenAlexWork",
     "PacedClient",
     "PmcSyncResult",
+    "PriorityAssetsResult",
     "PubMed",
     "PubMedArticle",
     "PubMedAuthor",
@@ -175,6 +187,7 @@ __all__ = [
     "build_daily_queue",
     "daily_pass",
     "discover_datacite_supplements",
+    "enrich_metadata",
     "extract_merged_ids",
     "fetch_biorxiv_assets",
     "fetch_elife_assets",
@@ -194,6 +207,7 @@ __all__ = [
     "replace_lower_tier_pdfs",
     "replaced_pdfs",
     "retry",
+    "run_priority_assets",
     "save_accounts",
     "settle",
     "short_openalex_id",

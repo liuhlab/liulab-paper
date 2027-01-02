@@ -23,6 +23,7 @@ from labpaper.cli.common import (
     use_cli_factories,
 )
 from labpaper.cli.read import subset
+from labpaper.cli.schedule import run_daily, run_weekly, sync_links, sync_pmc
 from labpaper.cli.sync import (
     apply_cmd,
     compact,
@@ -60,6 +61,10 @@ app.command("apply")(apply_cmd)
 app.command("push-batch")(push_batch)
 app.command("migrate-from-labdata")(migrate_from_labdata)
 app.command("ingest-upload")(ingest_upload_cmd)
+app.command("run-daily")(run_daily)
+app.command("run-weekly")(run_weekly)
+app.command("sync-links")(sync_links)
+app.command("sync-pmc")(sync_pmc)
 
 __all__ = [
     "GcsBackendFactory",
@@ -86,8 +91,12 @@ __all__ = [
     "pull_delta",
     "push_batch",
     "read_keys",
+    "run_daily",
+    "run_weekly",
     "status",
     "subset",
+    "sync_links",
+    "sync_pmc",
     "use_cli_factories",
     "version",
 ]
