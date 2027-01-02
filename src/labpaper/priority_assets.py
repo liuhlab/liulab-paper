@@ -3,36 +3,54 @@
 from __future__ import annotations
 
 import datetime as dt
-import io
 import json
 import re
 import urllib.parse
-import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from labpaper._http import USER_AGENT, RateLimiter, Transport, get_following
-from labpaper.keys import article_base, norm_doi, paper_key, safe_name
-from labpaper.pmc import DB_ACCESSION_HOST_HINTS, VIDEO_EXTS, parse_jats_assets
-from labpaper.tables import PaperTables
-from labpaper.text import PdfDependencyError
-from labpaper.verify import (
-    ZIP_CONTAINER_EXTS,
+from labpaper.acquire.http import USER_AGENT, RateLimiter, Transport, get_following
+from labpaper.curation.assets import (
+    BULK_SUPPLEMENT_CAP_BYTES as BULK_SUPPLEMENT_CAP_BYTES,
+)
+from labpaper.curation.assets import (
+    MAX_RANGE_EXPANSION as MAX_RANGE_EXPANSION,
+)
+from labpaper.curation.assets import (
+    PRIORITY_SUPPLEMENT_CAP_BYTES as PRIORITY_SUPPLEMENT_CAP_BYTES,
+)
+from labpaper.curation.assets import (
+    PdfInventoryResult as PdfInventoryResult,
+)
+from labpaper.curation.assets import (
+    _classify_bundle_label,
+    canonical_label_key,
+    classify_supplement_name,
+    maybe_record_deferred_asset,
+    supersede_item_files,
+)
+from labpaper.curation.assets import (
+    expand_bundle_items as expand_bundle_items,
+)
+from labpaper.curation.assets import (
+    expand_ranges as expand_ranges,
+)
+from labpaper.curation.assets import (
+    extract_pdf_captions_and_citations as extract_pdf_captions_and_citations,
+)
+from labpaper.curation.assets import (
+    upgrade_degraded_figures as upgrade_degraded_figures,
+)
+from labpaper.curation.verify import (
     detect_magic,
-    render_pdf_figure_pages,
-    tail_range_zip_inspect,
     verify_asset,
-    verify_pdf_quality,
     verify_raster,
 )
-
-#: Priority non-video supplement auto-download size cap (100 MiB).
-PRIORITY_SUPPLEMENT_CAP_BYTES = 100 * 1024 * 1024
-
-#: Bulk GEO non-video supplement auto-download size cap (10 MiB).
-BULK_SUPPLEMENT_CAP_BYTES = 10 * 1024 * 1024
+from labpaper.keys import article_base, norm_doi, paper_key, safe_name
+from labpaper.pmc import DB_ACCESSION_HOST_HINTS, parse_jats_assets
+from labpaper.store.tables import PaperTables
 
 #: Curated DataCite repository allowlist for supplementary files (excludes PDB/GEO/SRA).
 DATACITE_REPOSITORY_ALLOWLIST: frozenset[str] = frozenset(
@@ -48,9 +66,6 @@ DATACITE_REPOSITORY_ALLOWLIST: frozenset[str] = frozenset(
         "harvard dataverse",
     }
 )
-
-#: Maximum span allowed when expanding numeric citation ranges (e.g. ``S1-S40``).
-MAX_RANGE_EXPANSION = 40
 
 _DATACITE_DB_EXCLUSIONS: tuple[str, ...] = (
     "rcsb",
@@ -75,427 +90,6 @@ _MIME_TO_EXT: Mapping[str, str] = {
 }
 
 _CONTENT_DISPOSITION_RE = re.compile(r'filename="?([^";\r\n]+)"?', re.IGNORECASE)
-
-_CAPTION_RE = re.compile(
-    r"^(?:Extended\s+Data\s+Fig(?:ure)?\.?\s*\d+|"
-    r"Supplementary\s+(?:Fig(?:ure)?|Table|Data|Movie|Video|File)\.?\s*S?\d+|"
-    r"Fig(?:ure)?\.?\s*S?\d+|Table\s*S?\d+)\b",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-_RANGE_CITATION_RE = re.compile(
-    r"\b(Supplementary\s+Figures?|Supplementary\s+Tables?|Extended\s+Data\s+Figs?\.?|"
-    r"Figures?|Figs?\.?|Tables?)\s+"
-    r"(S?\d+(?:\s*(?:[-\u2013\u2014]|to)\s*S?\d+|\s*,\s*S?\d+)*)",
-    re.IGNORECASE,
-)
-
-_RANGE_TOKEN_RE = re.compile(
-    r"(S?)(\d+)\s*(?:[-\u2013\u2014]|to)\s*(S?)(\d+)|(S?)(\d+)",
-    re.IGNORECASE,
-)
-
-_TABLE_EXTS = frozenset({".xlsx", ".xls", ".csv", ".tsv", ".tab"})
-_BUNDLE_SUPP_HINTS = (
-    "supp",
-    "figure s",
-    "table s",
-    "extended data",
-)
-
-
-@dataclass(frozen=True, slots=True)
-class PdfInventoryResult:
-    """Deterministic caption anchors and expanded citation references extracted from a PDF."""
-
-    caption_items: tuple[str, ...]
-    cited_items: tuple[str, ...]
-
-
-def _normalize_label(raw: str) -> str:
-    collapsed = re.sub(r"\s+", " ", raw).strip().rstrip(".")
-    return re.sub(r"\bFig\.?(?=\s)", "Figure", collapsed, flags=re.IGNORECASE)
-
-
-def _canonical_label_key(label: str) -> str:
-    """Return a canonical comparison key bridging ``Fig. S1`` / ``Supplementary Figure S1``."""
-    norm = _normalize_label(label).lower()
-    norm = re.sub(r"\bsupplementary\s+figure\s+s?(\d+)\b", r"supp_fig_\1", norm)
-    norm = re.sub(r"\bfigure\s+s(\d+)\b", r"supp_fig_\1", norm)
-    norm = re.sub(r"\bsupplementary\s+table\s+s?(\d+)\b", r"supp_table_\1", norm)
-    norm = re.sub(r"\btable\s+s(\d+)\b", r"supp_table_\1", norm)
-    norm = re.sub(r"\bextended\s+data\s+figure\s+(\d+)\b", r"extended_data_\1", norm)
-    norm = re.sub(r"\bfigure\s+(\d+)\b", r"main_fig_\1", norm)
-    return re.sub(r"[^a-z0-9]+", "_", norm).strip("_")
-
-
-def expand_ranges(prefix: str, spec: str) -> list[str]:
-    """Expand a citation number list/range such as ``S1-S4, S6`` under a 40-item cap.
-
-    Parameters
-    ----------
-    prefix : str
-        Normalized label prefix (e.g. ``"Figure"``, ``"Supplementary Table"``).
-    spec : str
-        Numeric list or range expression extracted from manuscript text.
-
-    Returns
-    -------
-    list of str
-        Expanded labels in document order.
-    """
-    out: list[str] = []
-    for s1, n1, s2, n2, s0, n0 in _RANGE_TOKEN_RE.findall(spec):
-        if n1 and n2:
-            start, end = int(n1), int(n2)
-            s_pref = (s1 or s2).upper()
-            if 0 < start <= end <= start + MAX_RANGE_EXPANSION:
-                for num in range(start, end + 1):
-                    out.append(f"{prefix} {s_pref}{num}")
-        elif n0:
-            out.append(f"{prefix} {s0.upper()}{int(n0)}")
-    return out
-
-
-def _pdf_bytes_to_text(pdf_bytes: bytes) -> str:
-    try:
-        import pymupdf
-    except ImportError as exc:
-        raise PdfDependencyError(
-            "PDF caption extraction requires the optional PDF extra: install 'liulab-paper[pdf]'"
-        ) from exc
-    try:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    except Exception:
-        return ""
-    try:
-        return "\n".join(str(page.get_text("text")) for page in doc)
-    finally:
-        doc.close()
-
-
-def extract_pdf_captions_and_citations(pdf_bytes_or_text: bytes | str) -> PdfInventoryResult:
-    """Extract caption-anchored items and range-expanded citations from PDF bytes or text.
-
-    Parameters
-    ----------
-    pdf_bytes_or_text : bytes or str
-        Raw PDF bytes (lazy-parsed via ``pymupdf``) or extracted plain text.
-
-    Returns
-    -------
-    PdfInventoryResult
-        Deduplicated caption anchors (document order) and sorted expanded citation labels.
-    """
-    text = (
-        _pdf_bytes_to_text(pdf_bytes_or_text)
-        if isinstance(pdf_bytes_or_text, bytes)
-        else pdf_bytes_or_text
-    )
-    captions: dict[str, str] = {}
-    cited: set[str] = set()
-
-    for match in _CAPTION_RE.finditer(text):
-        norm = _normalize_label(match.group(0))
-        captions.setdefault(norm.lower(), norm)
-
-    for match in _RANGE_CITATION_RE.finditer(text):
-        head = match.group(1).lower()
-        spec = match.group(2)
-        if "extended" in head:
-            pref = "Extended Data Figure"
-        elif "supplementary" in head and "table" in head:
-            pref = "Supplementary Table"
-        elif "supplementary" in head:
-            pref = "Supplementary Figure"
-        elif "table" in head:
-            pref = "Table"
-        else:
-            pref = "Figure"
-        for expanded in expand_ranges(pref, spec):
-            cited.add(expanded)
-
-    return PdfInventoryResult(
-        caption_items=tuple(captions.values()),
-        cited_items=tuple(sorted(cited)),
-    )
-
-
-def _classify_bundle_label(label: str) -> str:
-    low = label.lower()
-    if "extended data" in low:
-        return "extended_data"
-    if "table" in low:
-        return "supp_table"
-    if "movie" in low or "video" in low:
-        return "supp_movie"
-    if "data" in low:
-        return "supp_data"
-    if "fig" in low:
-        return "supp_fig"
-    return "supp_file"
-
-
-def _classify_zip_member(member_name: str) -> str:
-    low = member_name.lower()
-    ext = Path(member_name).suffix.lower()
-    if ext in VIDEO_EXTS or "movie" in low or "video" in low:
-        return "supp_movie"
-    if ext in _TABLE_EXTS or "table" in low:
-        return "supp_table"
-    if "fig" in low:
-        return "supp_fig"
-    return "supp_data"
-
-
-def expand_bundle_items(
-    tables: PaperTables,
-    paper: str,
-    physical_file_name: str,
-    bundle_bytes: bytes,
-    *,
-    file_kind: str = "supplement",
-) -> list[str]:
-    """Expand a bundled supplementary PDF or ZIP into M:N logical items satisfied by one file.
-
-    Parses captions from bundled PDFs (such as ``MOESM1_ESM.pdf`` or ``sapp.pdf``) or member
-    entries from ZIP archives, updates matching pre-existing ``paper_items`` rows (preventing
-    false ``lost``/``declared_unavailable`` alerts), creates missing logical items as
-    ``held``, and links every covered item to ``physical_file_name`` in ``paper_item_files``.
-
-    Parameters
-    ----------
-    tables : PaperTables
-        Loaded mutable store tables updated in place.
-    paper : str
-        Canonical or raw paper key.
-    physical_file_name : str
-        Stored ``files.name`` of the physical bundle file.
-    bundle_bytes : bytes
-        Uncompressed bytes of the downloaded bundle PDF or ZIP archive.
-    file_kind : str
-        Physical file kind in ``files`` (default ``"supplement"``).
-
-    Returns
-    -------
-    list of str
-        Logical ``item_id`` values satisfied by ``physical_file_name``.
-    """
-    key = tables.resolve_key(paper) or paper_key(paper)
-    magic = detect_magic(bundle_bytes)
-    discovered: list[tuple[str, str, str]] = []  # (label, item_type, discovered_from)
-
-    if magic == "application/pdf":
-        inv = extract_pdf_captions_and_citations(bundle_bytes)
-        for cap in inv.caption_items:
-            low = cap.lower()
-            if any(hint in low for hint in _BUNDLE_SUPP_HINTS):
-                discovered.append((cap, _classify_bundle_label(cap), "bundle_pdf"))
-    elif magic == "application/zip":
-        try:
-            with zipfile.ZipFile(io.BytesIO(bundle_bytes)) as zf:
-                for member in zf.namelist():
-                    if member.endswith("/") or member.startswith("__MACOSX/"):
-                        continue
-                    base = Path(member).name
-                    if not base or base.startswith("."):
-                        continue
-                    discovered.append((member, _classify_zip_member(member), "bundle_zip"))
-        except zipfile.BadZipFile:
-            return []
-
-    if not discovered:
-        return []
-
-    existing_by_canon: dict[str, dict[str, object]] = {}
-    for row in tables.items:
-        if row["paper"] != key:
-            continue
-        lbl = row.get("label")
-        if isinstance(lbl, str) and lbl:
-            existing_by_canon[_canonical_label_key(lbl)] = row
-
-    satisfied: list[str] = []
-    seen: set[str] = set()
-    for label, item_type, discovered_from in discovered:
-        canon = _canonical_label_key(label)
-        existing = existing_by_canon.get(canon)
-        if existing is not None:
-            item_id = str(existing["item_id"])
-            tables.put_item(
-                {
-                    **existing,
-                    "state": "held",
-                    "href": existing.get("href") or physical_file_name,
-                    "note": f"satisfied_by_bundle:{physical_file_name}",
-                }
-            )
-        else:
-            slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "item"
-            item_id = f"bundle:{physical_file_name}:{slug}"
-            tables.put_item(
-                {
-                    "paper": key,
-                    "item_id": item_id,
-                    "item_type": item_type,
-                    "label": label,
-                    "caption": None,
-                    "state": "held",
-                    "href": physical_file_name,
-                    "discovered_from": discovered_from,
-                    "note": f"satisfied_by_bundle:{physical_file_name}",
-                }
-            )
-        tables.put_item_file(
-            {
-                "paper": key,
-                "item_id": item_id,
-                "file_kind": file_kind,
-                "file_name": physical_file_name,
-                "role": "bundle_member",
-            }
-        )
-        if item_id not in seen:
-            seen.add(item_id)
-            satisfied.append(item_id)
-
-    return satisfied
-
-
-def _supersede_item_files(
-    tables: PaperTables,
-    key: str,
-    item_id: str,
-    new_file_kind: str,
-    new_file_name: str,
-) -> list[str]:
-    linked_names = {
-        (str(lnk["file_kind"]), str(lnk["file_name"]))
-        for lnk in tables.item_files
-        if lnk["paper"] == key and lnk["item_id"] == item_id
-    }
-    superseded: list[str] = []
-    for row in list(tables.files):
-        if row["paper"] != key:
-            continue
-        pair = (str(row["kind"]), str(row["name"]))
-        if pair in linked_names and pair != (new_file_kind, new_file_name):
-            tables.put_file(
-                {
-                    **row,
-                    "state": "superseded",
-                    "superseded_by": new_file_name,
-                }
-            )
-            superseded.append(str(row["name"]))
-    return superseded
-
-
-def upgrade_degraded_figures(
-    tables: PaperTables,
-    paper: str,
-    pdf_bytes: bytes,
-    today: dt.date,
-    *,
-    dpi: int = 300,
-) -> list[str]:
-    """Upgrade degraded standalone figures (both ``main_fig`` and ``extended_data``) from a PDF.
-
-    Verifies that ``pdf_bytes`` passes PDF quality checks, renders pages carrying matching
-    main-figure or Extended Data captions at ``dpi`` (default 300 DPI), stores verified PNGs
-    as ``held``, updates ``paper_items`` to ``held``, and marks replaced low-resolution copies
-    ``superseded`` with ``superseded_by`` pointing to the rendered filename.
-
-    Parameters
-    ----------
-    tables : PaperTables
-        Loaded mutable store tables updated in place.
-    paper : str
-        Canonical or raw paper key.
-    pdf_bytes : bytes
-        Article PDF bytes containing full-resolution or composite figure pages.
-    today : datetime.date
-        UTC date stamped on upgraded physical file records.
-    dpi : int
-        Target rasterization DPI (default 300).
-
-    Returns
-    -------
-    list of str
-        Logical ``item_id`` values upgraded from ``degraded`` to ``held``.
-    """
-    key = tables.resolve_key(paper) or paper_key(paper)
-    report = verify_pdf_quality(pdf_bytes)
-    if report.state != "held":
-        return []
-
-    degraded_items = [
-        row
-        for row in tables.items
-        if row["paper"] == key
-        and row.get("item_type") in ("main_fig", "extended_data")
-        and row.get("state") == "degraded"
-    ]
-    if not degraded_items:
-        return []
-
-    rendered = render_pdf_figure_pages(pdf_bytes, dpi=dpi)
-    if not rendered:
-        return []
-    rendered_by_canon = {
-        _canonical_label_key(label): (label, png_bytes) for label, png_bytes in rendered.items()
-    }
-
-    upgraded: list[str] = []
-    for item in degraded_items:
-        item_id = str(item["item_id"])
-        raw_label = str(item.get("label") or item_id)
-        match = rendered_by_canon.get(_canonical_label_key(raw_label))
-        if match is None:
-            continue
-        rendered_label, png_bytes = match
-        ver = verify_raster(png_bytes)
-        if ver.state != "held":
-            continue
-        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", item_id).strip("_") or "fig"
-        new_name = f"{safe_slug}_{dpi}dpi.png"
-        tables.write_file(
-            key,
-            "figure",
-            new_name,
-            png_bytes,
-            tier="pmc",
-            state="held",
-            source="pdf_composite_render",
-            label=item.get("label") or rendered_label,
-            caption=item.get("caption"),
-            fetched=today,
-            width=ver.width,
-            height=ver.height,
-            effective_dpi=float(dpi),
-            mime=ver.mime,
-            note=f"upgraded_from_pdf_{dpi}dpi",
-        )
-        _supersede_item_files(tables, key, item_id, "figure", new_name)
-        tables.put_item_file(
-            {
-                "paper": key,
-                "item_id": item_id,
-                "file_kind": "figure",
-                "file_name": new_name,
-                "role": "upgrade",
-            }
-        )
-        tables.put_item(
-            {
-                **item,
-                "state": "held",
-                "note": f"upgraded_from_pdf_{dpi}dpi",
-            }
-        )
-        upgraded.append(item_id)
-
-    return upgraded
 
 
 @dataclass(frozen=True, slots=True)
@@ -561,13 +155,6 @@ def _http_request(
         return resp.status, body, resp_headers
 
 
-def _cap_for_paper(tables: PaperTables, key: str, override: int | None) -> int:
-    if override is not None:
-        return override
-    row = tables.papers.get(key, {})
-    return PRIORITY_SUPPLEMENT_CAP_BYTES if row.get("priority") else BULK_SUPPLEMENT_CAP_BYTES
-
-
 def _parse_content_range_total(header: str | None) -> int | None:
     if not header or "/" not in header:
         return None
@@ -591,14 +178,12 @@ def _find_matching_item(
     item_id: str,
     label: str | None,
 ) -> dict[str, Any] | None:
-    canon = _canonical_label_key(label) if label else ""
-    for row in tables.items:
-        if row["paper"] != key:
-            continue
+    canon = canonical_label_key(label) if label else ""
+    for row in tables.items_for(key):
         if row["item_id"] == item_id:
             return row
         existing_lbl = row.get("label")
-        if canon and isinstance(existing_lbl, str) and _canonical_label_key(existing_lbl) == canon:
+        if canon and isinstance(existing_lbl, str) and canonical_label_key(existing_lbl) == canon:
             return row
     return None
 
@@ -664,7 +249,6 @@ def fetch_elife_assets(
         Counts of held, degraded, deferred, lost, and upgraded items.
     """
     key = tables.resolve_key(paper) or paper_key(paper)
-    cap_bytes = _cap_for_paper(tables, key, supplement_max_bytes)
     article_url = f"https://api.elifesciences.org/articles/{elife_id}"
     status, body, _ = _http_request(transport, limiter, "GET", article_url, timeout=timeout)
     if status != 200:
@@ -719,7 +303,7 @@ def fetch_elife_assets(
             height=ver.height,
             mime=ver.mime,
         )
-        superseded = _supersede_item_files(tables, key, target_item_id, "figure", fname)
+        superseded = supersede_item_files(tables, key, (target_item_id,), "figure", fname)
         tables.put_item(
             {
                 "paper": key,
@@ -756,56 +340,30 @@ def fetch_elife_assets(
         fname = Path(urllib.parse.urlsplit(uri).path).name or f"{sid}.bin"
         if not safe_name(fname):
             fname = f"elife_{elife_id}_{idx}.bin"
-        ext = Path(fname).suffix.lower()
 
         h_status, _, h_headers = _http_request(transport, limiter, "HEAD", uri, timeout=timeout)
         raw_len = h_headers.get("content-length") or "0"
         declared_size = int(raw_len) if raw_len.isdigit() else 0
 
-        if ext in VIDEO_EXTS or (declared_size > cap_bytes):
-            members: list[str] | None = None
-            if declared_size > cap_bytes and ext in ZIP_CONTAINER_EXTS:
-                inspected = tail_range_zip_inspect(uri, transport, timeout=timeout)
-                if inspected is not None:
-                    members = [m.name for m in inspected]
-            reason = "video" if ext in VIDEO_EXTS else f"size>{cap_bytes}"
-            tables.put_file(
-                {
-                    "paper": key,
-                    "kind": "supplement",
-                    "name": fname,
-                    "path": None,
-                    "size": declared_size or None,
-                    "url": uri,
-                    "tier": "host",
-                    "label": label,
-                    "state": "cataloged_deferred",
-                    "source": "elife_cdn",
-                    "note": reason,
-                    "archive_members": members,
-                }
+        if (
+            maybe_record_deferred_asset(
+                tables,
+                key,
+                item_id=sid,
+                file_name=fname,
+                url=uri,
+                size=declared_size,
+                label=label,
+                tier="host",
+                source="elife_cdn",
+                discovered_from="elife_api",
+                supplement_max_bytes=supplement_max_bytes,
+                transport=transport,
+                limiter=limiter,
+                timeout=timeout,
             )
-            tables.put_item(
-                {
-                    "paper": key,
-                    "item_id": sid,
-                    "item_type": "supp_movie" if ext in VIDEO_EXTS else "supp_data",
-                    "label": label,
-                    "state": "cataloged_deferred",
-                    "href": uri,
-                    "discovered_from": "elife_api",
-                    "note": reason,
-                }
-            )
-            tables.put_item_file(
-                {
-                    "paper": key,
-                    "item_id": sid,
-                    "file_kind": "supplement",
-                    "file_name": fname,
-                    "role": "deferred",
-                }
-            )
+            is not None
+        ):
             deferred += 1
             continue
 
@@ -837,7 +395,7 @@ def fetch_elife_assets(
             {
                 "paper": key,
                 "item_id": sid,
-                "item_type": _classify_zip_member(fname),
+                "item_type": classify_supplement_name(fname),
                 "label": label,
                 "state": ver.state,
                 "href": uri,
@@ -911,7 +469,6 @@ def fetch_plos_assets(
         Counts of held, degraded, deferred, unavailable, and lost items.
     """
     key = tables.resolve_key(paper) or paper_key(paper)
-    cap_bytes = _cap_for_paper(tables, key, supplement_max_bytes)
     norm = norm_doi(doi)
     jats_url = f"https://journals.plos.org/{journal_slug}/article/file?id={norm}&type=manuscript"
     status, xml_bytes, _ = _http_request(transport, limiter, "GET", jats_url, timeout=timeout)
@@ -1082,52 +639,28 @@ def fetch_plos_assets(
             _parse_content_disposition_filename(p_headers.get("content-disposition"))
             or asset_doi.rsplit("/", 1)[-1]
         )
-        ext = Path(fname).suffix.lower()
         total_size = _parse_content_range_total(p_headers.get("content-range")) or len(p_head)
-        if asset.item_type == "supp_movie" or ext in VIDEO_EXTS or total_size > cap_bytes:
-            reason = (
-                "video"
-                if (asset.item_type == "supp_movie" or ext in VIDEO_EXTS)
-                else f"size>{cap_bytes}"
+        if (
+            maybe_record_deferred_asset(
+                tables,
+                key,
+                item_id=asset.item_id,
+                file_name=fname,
+                url=supp_url,
+                size=total_size,
+                item_type=asset.item_type,
+                label=asset.label,
+                caption=asset.caption,
+                tier="host",
+                source="plos_supp",
+                discovered_from="plos_jats",
+                supplement_max_bytes=supplement_max_bytes,
+                transport=transport,
+                limiter=limiter,
+                timeout=timeout,
             )
-            tables.put_file(
-                {
-                    "paper": key,
-                    "kind": "supplement",
-                    "name": fname,
-                    "path": None,
-                    "size": total_size,
-                    "url": supp_url,
-                    "tier": "host",
-                    "label": asset.label,
-                    "caption": asset.caption,
-                    "state": "cataloged_deferred",
-                    "source": "plos_supp",
-                    "note": reason,
-                }
-            )
-            tables.put_item(
-                {
-                    "paper": key,
-                    "item_id": asset.item_id,
-                    "item_type": asset.item_type,
-                    "label": asset.label,
-                    "caption": asset.caption,
-                    "state": "cataloged_deferred",
-                    "href": supp_url,
-                    "discovered_from": "plos_jats",
-                    "note": reason,
-                }
-            )
-            tables.put_item_file(
-                {
-                    "paper": key,
-                    "item_id": asset.item_id,
-                    "file_kind": "supplement",
-                    "file_name": fname,
-                    "role": "deferred",
-                }
-            )
+            is not None
+        ):
             deferred += 1
             continue
 
@@ -1346,11 +879,11 @@ def fetch_biorxiv_assets(
         mime="application/pdf",
     )
     inv = extract_pdf_captions_and_citations(p_bytes)
-    caption_canon = {_canonical_label_key(c) for c in inv.caption_items}
+    caption_canon = {canonical_label_key(c) for c in inv.caption_items}
     held = 0
     unavailable = 0
     for cap in inv.caption_items:
-        item_id = _canonical_label_key(cap)
+        item_id = canonical_label_key(cap)
         tables.put_item(
             {
                 "paper": key,
@@ -1375,7 +908,7 @@ def fetch_biorxiv_assets(
         )
         held += 1
     for cited in inv.cited_items:
-        canon = _canonical_label_key(cited)
+        canon = canonical_label_key(cited)
         if canon in caption_canon:
             continue
         if not ("supp" in cited.lower() or " s" in cited.lower() or "extended" in cited.lower()):
@@ -1616,7 +1149,6 @@ def fetch_repository_supplements(
     """
     key = tables.resolve_key(paper) or paper_key(paper)
     repo = repository.strip().lower()
-    cap_bytes = _cap_for_paper(tables, key, supplement_max_bytes)
 
     try:
         file_entries = _list_repository_files(repo, record_id, transport, limiter, timeout)
@@ -1630,53 +1162,27 @@ def fetch_repository_supplements(
         fname = Path(raw_name).name
         if not safe_name(fname):
             fname = f"{repo}_{idx}.bin"
-        ext = Path(fname).suffix.lower()
         item_id = f"{repo}:{record_id}:{fname}"
 
-        if ext in VIDEO_EXTS or size > cap_bytes:
-            members: list[str] | None = None
-            if size > cap_bytes and ext in ZIP_CONTAINER_EXTS:
-                inspected = tail_range_zip_inspect(dl_url, transport, timeout=timeout)
-                if inspected is not None:
-                    members = [m.name for m in inspected]
-            reason = "video" if ext in VIDEO_EXTS else f"size>{cap_bytes}"
-            tables.put_file(
-                {
-                    "paper": key,
-                    "kind": "supplement",
-                    "name": fname,
-                    "path": None,
-                    "size": size,
-                    "url": dl_url,
-                    "tier": "host",
-                    "label": fname,
-                    "state": "cataloged_deferred",
-                    "source": repo,
-                    "note": reason,
-                    "archive_members": members,
-                }
+        if (
+            maybe_record_deferred_asset(
+                tables,
+                key,
+                item_id=item_id,
+                file_name=fname,
+                url=dl_url,
+                size=size,
+                label=fname,
+                tier="host",
+                source=repo,
+                discovered_from=f"{repo}_api",
+                supplement_max_bytes=supplement_max_bytes,
+                transport=transport,
+                limiter=limiter,
+                timeout=timeout,
             )
-            tables.put_item(
-                {
-                    "paper": key,
-                    "item_id": item_id,
-                    "item_type": "supp_movie" if ext in VIDEO_EXTS else _classify_zip_member(fname),
-                    "label": fname,
-                    "state": "cataloged_deferred",
-                    "href": dl_url,
-                    "discovered_from": f"{repo}_api",
-                    "note": reason,
-                }
-            )
-            tables.put_item_file(
-                {
-                    "paper": key,
-                    "item_id": item_id,
-                    "file_kind": "supplement",
-                    "file_name": fname,
-                    "role": "deferred",
-                }
-            )
+            is not None
+        ):
             deferred += 1
             continue
 
@@ -1692,7 +1198,7 @@ def fetch_repository_supplements(
                 {
                     "paper": key,
                     "item_id": item_id,
-                    "item_type": _classify_zip_member(fname),
+                    "item_type": classify_supplement_name(fname),
                     "label": fname,
                     "state": "lost",
                     "href": dl_url,
@@ -1719,7 +1225,7 @@ def fetch_repository_supplements(
             {
                 "paper": key,
                 "item_id": item_id,
-                "item_type": _classify_zip_member(fname),
+                "item_type": classify_supplement_name(fname),
                 "label": fname,
                 "state": ver.state,
                 "href": dl_url,
