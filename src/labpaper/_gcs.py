@@ -126,6 +126,10 @@ class GoogleCloudStorageBackend:
     credentials_path : pathlib.Path or str, optional
         Path to a service-account JSON key file; falls back to Application Default Credentials
         when omitted.
+    project : str, optional
+        GCP project ID forwarded to ``google.cloud.storage.Client``. Defaults to
+        ``GOOGLE_CLOUD_PROJECT`` when set, or ``None`` so ADC without a default project
+        can still access buckets by name.
     client : Any, optional
         Pre-constructed ``google.cloud.storage.Client`` (primarily for injection).
     """
@@ -136,6 +140,7 @@ class GoogleCloudStorageBackend:
         *,
         prefix: str = "",
         credentials_path: Path | str | None = None,
+        project: str | None = None,
         client: Any | None = None,
     ) -> None:
         if not bucket_name or "/" in bucket_name:
@@ -144,6 +149,9 @@ class GoogleCloudStorageBackend:
         clean_prefix = prefix.strip("/")
         self._prefix = f"{clean_prefix}/" if clean_prefix else ""
         self._credentials_path = Path(credentials_path) if credentials_path is not None else None
+        self._project = (
+            project if project is not None else (os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
+        )
         self._client = client
 
     def _full_name(self, name: str) -> str:
@@ -160,9 +168,14 @@ class GoogleCloudStorageBackend:
             from google.cloud import storage
 
             if self._credentials_path is not None:
-                self._client = storage.Client.from_service_account_json(str(self._credentials_path))
+                kwargs: dict[str, Any] = {}
+                if self._project is not None:
+                    kwargs["project"] = self._project
+                self._client = storage.Client.from_service_account_json(
+                    str(self._credentials_path), **kwargs
+                )
             else:
-                self._client = storage.Client()
+                self._client = storage.Client(project=self._project)
         return self._client.bucket(self._bucket_name)
 
     def get_bytes(
@@ -206,6 +219,47 @@ class GoogleCloudStorageBackend:
             if if_generation_match is not None:
                 kwargs["if_generation_match"] = if_generation_match
             blob.upload_from_string(data, **kwargs)
+        except gexc.PreconditionFailed as exc:
+            raise PreconditionFailedError(
+                f"precondition failed uploading {name!r} (if_generation_match={if_generation_match})"
+            ) from exc
+        except gexc.GoogleAPICallError as exc:
+            raise GcsError(f"failed uploading {name!r}: {exc.message}") from exc
+        return int(blob.generation) if blob.generation is not None else 0
+
+    def download_file(self, name: str, dest: Path) -> int:
+        """Stream ``name`` directly to ``dest`` on disk without buffering in RAM."""
+        from google.api_core import exceptions as gexc
+
+        blob = self._get_bucket().blob(self._full_name(name))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            blob.download_to_filename(str(dest))
+        except gexc.NotFound as exc:
+            dest.unlink(missing_ok=True)
+            raise FileNotFoundError(f"object {name!r} not found in bucket") from exc
+        except gexc.GoogleAPICallError as exc:
+            dest.unlink(missing_ok=True)
+            raise GcsError(f"failed reading {name!r}: {exc.message}") from exc
+        return int(blob.generation) if blob.generation is not None else 0
+
+    def upload_file(
+        self,
+        name: str,
+        src: Path,
+        *,
+        content_type: str = "application/octet-stream",
+        if_generation_match: int | None = None,
+    ) -> int:
+        """Stream ``src`` from disk to ``name`` without buffering the full file in RAM."""
+        from google.api_core import exceptions as gexc
+
+        blob = self._get_bucket().blob(self._full_name(name))
+        try:
+            kwargs: dict[str, Any] = {"content_type": content_type}
+            if if_generation_match is not None:
+                kwargs["if_generation_match"] = if_generation_match
+            blob.upload_from_filename(str(src), **kwargs)
         except gexc.PreconditionFailed as exc:
             raise PreconditionFailedError(
                 f"precondition failed uploading {name!r} (if_generation_match={if_generation_match})"

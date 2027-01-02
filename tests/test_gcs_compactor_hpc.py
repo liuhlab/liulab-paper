@@ -17,7 +17,13 @@ import zstandard
 from typer.testing import CliRunner
 
 from _fake_gcs import FakeGcsBackend, FakeRcloneRunner
-from labpaper._gcs import DeleteGuardError, PreconditionFailedError, RcloneError, SubprocessRclone
+from labpaper._gcs import (
+    DeleteGuardError,
+    GoogleCloudStorageBackend,
+    PreconditionFailedError,
+    RcloneError,
+    SubprocessRclone,
+)
 from labpaper.cli import app
 from labpaper.compactor import check_delete_guard, compact, delete_limit
 from labpaper.errors import LabPaperError
@@ -1256,3 +1262,99 @@ def test_cli_status_apply_and_help_commands(tmp_path: Path) -> None:
     )
     assert apply_res.exit_code == 0
     assert apply_res.output.strip() == "rel-cli-apply"
+
+
+def test_gcs_backend_passes_project_to_storage_client_and_cli_exposes_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import types
+
+    client_calls: list[dict[str, Any]] = []
+    sa_calls: list[tuple[str, dict[str, Any]]] = []
+    blob_ops: list[tuple[str, str, dict[str, Any]]] = []
+
+    class _FakeBlob:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.generation = 7
+            self.size = 4
+            self.md5_hash = None
+
+        def download_to_filename(self, filename: str) -> None:
+            blob_ops.append(("download_to_filename", self.name, {"filename": filename}))
+            Path(filename).write_bytes(b"data")
+
+        def upload_from_filename(self, filename: str, **kwargs: Any) -> None:
+            blob_ops.append(("upload_from_filename", self.name, {"filename": filename, **kwargs}))
+
+    class _FakeBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def get_blob(self, name: str) -> _FakeBlob:
+            return _FakeBlob(name)
+
+        def blob(self, name: str) -> _FakeBlob:
+            return _FakeBlob(name)
+
+    class _FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            client_calls.append(kwargs)
+
+        @classmethod
+        def from_service_account_json(cls, path: str, **kwargs: Any) -> _FakeClient:
+            sa_calls.append((path, kwargs))
+            return cls()
+
+        def bucket(self, name: str) -> _FakeBucket:
+            return _FakeBucket(name)
+
+    fake_storage = types.ModuleType("google.cloud.storage")
+    fake_storage.Client = _FakeClient  # type: ignore[attr-defined]
+    fake_google_cloud = types.ModuleType("google.cloud")
+    fake_google_cloud.storage = fake_storage  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "google.cloud", fake_google_cloud)
+    monkeypatch.setitem(sys.modules, "google.cloud.storage", fake_storage)
+
+    # Default with GOOGLE_CLOUD_PROJECT unset passes project=None explicitly.
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    b_none = GoogleCloudStorageBackend("my-bucket")
+    assert b_none.head("current/head.json") is not None
+    assert client_calls[-1] == {"project": None}
+
+    # Explicit project is forwarded to storage.Client.
+    b_explicit = GoogleCloudStorageBackend("my-bucket", project="explicit-proj")
+    assert b_explicit.head("current/head.json") is not None
+    assert client_calls[-1] == {"project": "explicit-proj"}
+
+    # GOOGLE_CLOUD_PROJECT env fallback is forwarded when project is omitted.
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "env-proj")
+    b_env = GoogleCloudStorageBackend("my-bucket")
+    assert b_env.head("current/head.json") is not None
+    assert client_calls[-1] == {"project": "env-proj"}
+
+    # Service account path forwards project only when provided.
+    sa_path = tmp_path / "sa.json"
+    sa_path.write_text("{}", encoding="utf-8")
+    b_sa = GoogleCloudStorageBackend("my-bucket", credentials_path=sa_path, project="sa-proj")
+    assert b_sa.head("current/head.json") is not None
+    assert sa_calls[-1] == (str(sa_path), {"project": "sa-proj"})
+
+    # Streaming file download/upload helpers delegate to filename APIs.
+    dst = tmp_path / "downloaded.bin"
+    assert b_explicit.download_file("releases/r1/files.parquet", dst) == 7
+    assert dst.read_bytes() == b"data"
+    assert (
+        b_explicit.upload_file("releases/r1/out.bin", dst, content_type="application/octet-stream")
+        == 7
+    )
+    assert [op[0] for op in blob_ops] == ["download_to_filename", "upload_from_filename"]
+
+    # All GCS-capable CLI commands expose --project.
+    runner = CliRunner()
+    for cmd in ("migrate-from-labdata", "status", "compact", "pull-delta", "push-batch"):
+        res = runner.invoke(app, [cmd, "--help"])
+        assert res.exit_code == 0, res.output
+        plain = _ANSI_RE.sub("", res.output)
+        assert "--project" in plain, f"{cmd} missing --project"

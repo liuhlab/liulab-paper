@@ -6,11 +6,12 @@ import datetime as dt
 import json
 import sqlite3
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from labpaper.errors import StoreCorruptError
 from labpaper.paths import temp_beside, utc_stamp
@@ -27,11 +28,12 @@ from labpaper.schemas import (
     PAPER_SOURCES,
     PAPERS,
     TableSpec,
-    read_table,
 )
 
 #: Default catalog SQLite filename stored inside each immutable release directory.
 CATALOG_FILENAME = "catalog.sqlite"
+
+_CATALOG_BATCH_SIZE = 10_000
 
 #: Canonical tables mirrored into ``catalog.sqlite`` (omitting job-internal ``attempts``).
 CATALOG_TABLES: tuple[TableSpec, ...] = (
@@ -92,32 +94,97 @@ def _encode_value(value: Any) -> str | int | float | None:
     return str(value)
 
 
-def _authors_text(
-    info_row: Mapping[str, Any] | None,
-    byline_rows: list[Mapping[str, Any]],
-) -> str:
+def _authors_text(authors_json: str | None, byline_names: Sequence[str]) -> str:
     names: list[str] = []
     seen: set[str] = set()
-    if info_row is not None:
-        for entry in info_row.get("authors") or ():
-            name = str(entry.get("name") or "").strip() if isinstance(entry, Mapping) else ""
-            if name and name not in seen:
-                seen.add(name)
-                names.append(name)
-    for row in byline_rows:
-        name = str(row.get("display_name") or "").strip()
+    if authors_json:
+        parsed = json.loads(authors_json)
+        if isinstance(parsed, list):
+            for entry in parsed:
+                name = str(entry.get("name") or "").strip() if isinstance(entry, Mapping) else ""
+                if name and name not in seen:
+                    seen.add(name)
+                    names.append(name)
+    for raw_name in byline_names:
+        name = raw_name.strip()
         if name and name not in seen:
             seen.add(name)
             names.append(name)
     return "; ".join(names)
 
 
+def _populate_papers_fts(conn: sqlite3.Connection) -> None:
+    paper_cur = conn.execute(
+        "SELECT p.paper, p.pmid, p.doi, p.pmcid, "
+        "i.pmid, i.doi, i.pmcid, i.title, i.abstract, i.journal, i.authors "
+        "FROM papers p "
+        "LEFT JOIN paper_info i ON i.paper = p.paper "
+        "ORDER BY p.paper"
+    )
+    author_cur = conn.execute(
+        "SELECT paper, display_name FROM paper_authors ORDER BY paper, position"
+    )
+    insert_cur = conn.cursor()
+    insert_fts_sql = (
+        "INSERT INTO papers_fts "
+        "(paper, title, abstract, journal, doi, pmid, pmcid, authors_text) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    try:
+        next_author = author_cur.fetchone()
+        while True:
+            chunk = paper_cur.fetchmany(_CATALOG_BATCH_SIZE)
+            if not chunk:
+                break
+            fts_rows: list[tuple[str, str, str, str, str, str, str, str]] = []
+            for (
+                pkey,
+                p_pmid,
+                p_doi,
+                p_pmcid,
+                i_pmid,
+                i_doi,
+                i_pmcid,
+                i_title,
+                i_abstract,
+                i_journal,
+                i_authors_json,
+            ) in chunk:
+                while next_author is not None and next_author[0] < pkey:
+                    next_author = author_cur.fetchone()
+                byline_names: list[str] = []
+                while next_author is not None and next_author[0] == pkey:
+                    if next_author[1]:
+                        byline_names.append(str(next_author[1]))
+                    next_author = author_cur.fetchone()
+                pmid_val = p_pmid if p_pmid is not None else i_pmid
+                doi_val = p_doi or i_doi
+                pmcid_val = p_pmcid or i_pmcid
+                fts_rows.append(
+                    (
+                        pkey,
+                        str(i_title or ""),
+                        str(i_abstract or ""),
+                        str(i_journal or ""),
+                        str(doi_val or ""),
+                        str(pmid_val) if pmid_val is not None else "",
+                        str(pmcid_val or ""),
+                        _authors_text(i_authors_json, byline_names),
+                    )
+                )
+            insert_cur.executemany(insert_fts_sql, fts_rows)
+    finally:
+        paper_cur.close()
+        author_cur.close()
+        insert_cur.close()
+
+
 def build_catalog(release_dir: Path, out_path: Path | None = None) -> Path:
     """Build a self-contained read-only FTS5 ``catalog.sqlite`` from a release directory.
 
-    Reads the canonical Parquet tables from ``release_dir`` (omitting job-internal
-    ``attempts``), populates ``meta``, all catalog tables, the ``papers_fts`` FTS5 virtual
-    table, and secondary indexes, and swaps the file into place atomically.
+    Streams canonical Parquet tables one at a time from ``release_dir`` (omitting job-internal
+    ``attempts``), populates ``meta``, all catalog tables, secondary indexes, and the
+    ``papers_fts`` FTS5 virtual table, and swaps the file into place atomically.
 
     Parameters
     ----------
@@ -145,20 +212,13 @@ def build_catalog(release_dir: Path, out_path: Path | None = None) -> Path:
     tmp = temp_beside(dest, "sqlite")
     tmp.unlink(missing_ok=True)
 
-    loaded: dict[str, list[dict[str, Any]]] = {}
-    for spec in CATALOG_TABLES:
-        try:
-            loaded[spec.name] = read_table(rdir, spec)
-        except (pa.ArrowInvalid, OSError) as exc:
-            raise StoreCorruptError(
-                f"failed reading {spec.name}.parquet from {rdir}: {exc}"
-            ) from exc
-
     conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(tmp)
         conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA synchronous=OFF")
+        conn.execute("PRAGMA temp_store=FILE")
+        conn.execute("PRAGMA cache_size=-32000")
         conn.execute("CREATE TABLE meta (release_id TEXT NOT NULL, created_at TEXT NOT NULL)")
         conn.execute(
             "INSERT INTO meta (release_id, created_at) VALUES (?, ?)",
@@ -167,57 +227,45 @@ def build_catalog(release_dir: Path, out_path: Path | None = None) -> Path:
 
         for spec in CATALOG_TABLES:
             conn.execute(_create_table_sql(spec))
-            rows = loaded[spec.name]
-            if not rows:
+            parquet_path = spec.path(rdir)
+            if not parquet_path.is_file():
                 continue
             col_names = spec.schema.names
             col_sql = ", ".join(f'"{c}"' for c in col_names)
             placeholders = ", ".join("?" for _ in col_names)
             insert_sql = f'INSERT INTO "{spec.name}" ({col_sql}) VALUES ({placeholders})'
-            payload = [tuple(_encode_value(row.get(col)) for col in col_names) for row in rows]
-            conn.executemany(insert_sql, payload)
+            try:
+                pf = pq.ParquetFile(parquet_path)
+                available = set(pf.schema_arrow.names)
+                read_cols = [c for c in col_names if c in available]
+                if not read_cols:
+                    continue
+                for batch in pf.iter_batches(
+                    batch_size=_CATALOG_BATCH_SIZE,
+                    columns=read_cols,
+                    use_threads=False,
+                ):
+                    rows = batch.to_pylist()
+                    if not rows:
+                        continue
+                    payload = [
+                        tuple(_encode_value(row.get(col)) for col in col_names) for row in rows
+                    ]
+                    conn.executemany(insert_sql, payload)
+                pa.default_memory_pool().release_unused()
+            except (pa.ArrowInvalid, OSError, sqlite3.DatabaseError) as exc:
+                raise StoreCorruptError(
+                    f"failed reading {spec.name}.parquet from {rdir}: {exc}"
+                ) from exc
+
+        for ddl in _INDEX_DDL:
+            conn.execute(ddl)
 
         conn.execute(
             "CREATE VIRTUAL TABLE papers_fts USING fts5("
             "paper, title, abstract, journal, doi, pmid, pmcid, authors_text)"
         )
-
-        info_by_paper: dict[str, dict[str, Any]] = {r["paper"]: r for r in loaded["paper_info"]}
-        bylines_by_paper: dict[str, list[Mapping[str, Any]]] = {}
-        for row in loaded["paper_authors"]:
-            bylines_by_paper.setdefault(str(row["paper"]), []).append(row)
-
-        fts_rows: list[tuple[str, str, str, str, str, str, str, str]] = []
-        for paper_row in loaded["papers"]:
-            pkey = str(paper_row["paper"])
-            info = info_by_paper.get(pkey)
-            pmid_val = paper_row.get("pmid")
-            if pmid_val is None and info is not None:
-                pmid_val = info.get("pmid")
-            doi_val = paper_row.get("doi") or (info.get("doi") if info else None)
-            pmcid_val = paper_row.get("pmcid") or (info.get("pmcid") if info else None)
-            fts_rows.append(
-                (
-                    pkey,
-                    str(info.get("title") or "") if info else "",
-                    str(info.get("abstract") or "") if info else "",
-                    str(info.get("journal") or "") if info else "",
-                    str(doi_val or ""),
-                    str(pmid_val) if pmid_val is not None else "",
-                    str(pmcid_val or ""),
-                    _authors_text(info, bylines_by_paper.get(pkey, [])),
-                )
-            )
-        if fts_rows:
-            conn.executemany(
-                "INSERT INTO papers_fts "
-                "(paper, title, abstract, journal, doi, pmid, pmcid, authors_text) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                fts_rows,
-            )
-
-        for ddl in _INDEX_DDL:
-            conn.execute(ddl)
+        _populate_papers_fts(conn)
 
         conn.commit()
         conn.close()

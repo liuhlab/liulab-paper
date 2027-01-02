@@ -674,3 +674,243 @@ def test_cli_migrate_from_labdata_readable_by_paper_reader_and_authors_mounted(
     plain_help = _ANSI_RE.sub("", help_res.output)
     assert "propose-author" in plain_help
     assert "approve-author" in plain_help
+
+
+def test_streaming_migration_handles_multi_batch_inputs_orcids_and_manifest_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import labpaper.migrate as migrate_mod
+    from labpaper.schemas import file_sha256
+
+    root = tmp_path / "stream-legacy"
+    root.mkdir(parents=True)
+    (root / "labdata-papers.toml").write_text("format_version = 1\n", encoding="utf-8")
+
+    added_day = dt.date(2025, 11, 5)
+    pub_day = dt.date(2024, 12, 1)
+    author_with_orcid = pa.struct(
+        [
+            ("name", pa.string()),
+            ("affiliations", pa.list_(pa.string())),
+            ("orcid", pa.string()),
+        ]
+    )
+    info_schema_orcid = pa.schema(
+        [
+            pa.field("paper", pa.string(), nullable=False),
+            ("pmid", pa.int64()),
+            ("pmcid", pa.string()),
+            ("doi", pa.string()),
+            ("title", pa.string()),
+            ("journal", pa.string()),
+            ("published", pa.date32()),
+            ("authors", pa.list_(author_with_orcid)),
+            ("abstract", pa.string()),
+            ("publication_type", pa.list_(pa.string())),
+        ]
+    )
+
+    papers_rows: list[dict[str, Any]] = []
+    info_rows: list[dict[str, Any]] = []
+    files_rows: list[dict[str, Any]] = []
+    copied_rows: list[dict[str, Any]] = [
+        {"path": "papers.parquet", "md5": None, "size": None, "fetched": None},
+    ]
+    attempts_rows: list[dict[str, Any]] = []
+
+    for i in range(6):
+        pmid = 41000000 + i
+        pkey = str(pmid)
+        rel = f"papers/41000nnn/{pkey}/{pkey}.xml.zst"
+        body = f"<article><body><p>Streaming body {i}</p></body></article>".encode()
+        full = root / rel
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(zstandard.ZstdCompressor(level=10).compress(body))
+
+        papers_rows.append(
+            {
+                "paper": pkey,
+                "pmid": pmid,
+                "pmcid": f"PMC410000{i}",
+                "doi": f"10.1038/s41586-025-0000{i}-x",
+                "other_dois": None,
+                "openalex": f"W410000000{i}",
+                "published": pub_day,
+                "status": "fetched",
+                "reason": None,
+                "xml_tier": "pmc",
+                "pdf_tier": None,
+                "added": added_day,
+                "looked_up": added_day,
+                "work_type": "article",
+                "openalex_pdf": True,
+                "host_pdf_urls": None,
+                "retracted": False,
+            }
+        )
+        info_rows.append(
+            {
+                "paper": pkey,
+                "pmid": pmid,
+                "pmcid": f"PMC410000{i}",
+                "doi": f"10.1038/s41586-025-0000{i}-x",
+                "title": f"Streaming Atlas {i}",
+                "journal": "Nature",
+                "published": pub_day,
+                "authors": [
+                    {
+                        "name": "Ada Lovelace",
+                        "affiliations": ["Institute A"],
+                        "orcid": "https://orcid.org/0000-0002-1825-0097",
+                    },
+                    {
+                        "name": f"Coauthor {i}",
+                        "affiliations": ["Institute B"],
+                        "orcid": None,
+                    },
+                ],
+                "abstract": f"MultiBatchToken{i} chromatin profiling.",
+                "publication_type": ["Journal Article"],
+            }
+        )
+        files_rows.append(
+            {
+                "paper": pkey,
+                "kind": "xml",
+                "name": f"{pkey}.xml",
+                "path": rel,
+                "size": len(body),
+                "md5": _md5_hex(body),
+                "url": f"https://example.org/{pkey}.xml",
+                "tier": "pmc",
+                "label": None,
+                "caption": None,
+                "fetched": added_day,
+                "gone": None,
+                "etag": f"etag-{i}",
+            }
+        )
+        copied_rows.append(
+            {"path": rel, "md5": _md5_hex(body), "size": len(body), "fetched": added_day}
+        )
+        attempts_rows.append(
+            {
+                "paper": pkey,
+                "tier": "pmc",
+                "date": added_day,
+                "account": None,
+                "outcome": "fetched",
+                "detail": f"ok-{i}",
+            }
+        )
+
+    # Identical duplicate entry in .copied-files.parquet is tolerated (deduplicated).
+    copied_rows.append(dict(copied_rows[-1]))
+
+    for fname, rows, schema in (
+        ("papers.parquet", papers_rows, _LEGACY_PAPERS_SCHEMA),
+        ("paper_info.parquet", info_rows, info_schema_orcid),
+        ("files.parquet", files_rows, _LEGACY_FILES_SCHEMA),
+        ("attempts.parquet", attempts_rows, _LEGACY_ATTEMPTS_SCHEMA),
+        (".copied-files.parquet", copied_rows, _LEGACY_COPIED_SCHEMA),
+    ):
+        pq.write_table(
+            pa.Table.from_pylist(rows, schema=schema),
+            root / fname,
+            row_group_size=2,
+            compression="zstd",
+        )
+
+    monkeypatch.setattr(migrate_mod, "_MIGRATE_BATCH_SIZE", 2)
+    report = migrate_local(root, release_id="rel-stream-001", today=dt.date(2026, 4, 15))
+
+    assert report == MigrationReport(
+        release_id="rel-stream-001",
+        papers_migrated=6,
+        files_verified=6,
+        paper_sources_backfilled=6,
+        authors_t1_backfilled=1,
+        paper_authors_backfilled=12,
+        copied_files_checked=6,
+        mode="local",
+    )
+
+    rdir = root / RELEASES / "rel-stream-001"
+    manifest_rows = read_table(rdir, MANIFEST)
+    assert len(manifest_rows) == 12
+    for entry in manifest_rows:
+        fpath = rdir / entry["filename"]
+        assert fpath.is_file()
+        assert entry["bytes"] == fpath.stat().st_size
+        assert entry["sha256"] == file_sha256(fpath)
+
+    assert len(read_table(rdir, AUTHORS_T1)) == 1
+    assert len(read_table(rdir, ATTEMPTS)) == 6
+
+    with PaperReader.open(root) as reader:
+        hits = reader.search("MultiBatchToken4 Lovelace")
+        assert [p.key for p in hits] == ["41000004"]
+
+
+def test_streaming_verify_detects_conflicts_and_extra_copied_files(tmp_path: Path) -> None:
+    # Conflicting duplicate path inside files.parquet.
+    dup_files_root = tmp_path / "dup-files"
+    _build_legacy_store(dup_files_root, include_copied=False)
+    dup_rows = pq.read_table(dup_files_root / "files.parquet").to_pylist()
+    bad_copy = dict(dup_rows[0])
+    bad_copy["name"] = "39637862_copy.xml"
+    bad_copy["md5"] = "f" * 32
+    dup_rows.append(bad_copy)
+    _write_pq(dup_files_root / "files.parquet", dup_rows, _LEGACY_FILES_SCHEMA)
+    with pytest.raises(MigrationError, match=r"conflicting duplicate path in files\.parquet"):
+        migrate_local(dup_files_root, release_id="rel-dup-files")
+
+    # Conflicting duplicate path inside .copied-files.parquet.
+    dup_copied_root = tmp_path / "dup-copied"
+    _build_legacy_store(
+        dup_copied_root,
+        copied_override=[
+            {
+                "path": "papers/39637nnn/39637862/39637862.xml.zst",
+                "md5": _md5_hex(_SAMPLE_XML),
+                "size": len(_SAMPLE_XML),
+                "fetched": dt.date(2025, 11, 5),
+            },
+            {
+                "path": "papers/39637nnn/39637862/39637862.xml.zst",
+                "md5": "0" * 32,
+                "size": len(_SAMPLE_XML),
+                "fetched": dt.date(2025, 11, 5),
+            },
+        ],
+    )
+    with pytest.raises(MigrationError, match="conflicting duplicate paper path"):
+        migrate_local(dup_copied_root, release_id="rel-dup-copied")
+
+    # Extra paper path in .copied-files.parquet not present in files.parquet.
+    extra_root = tmp_path / "extra-copied"
+    _build_legacy_store(
+        extra_root,
+        copied_override=[
+            {
+                "path": "papers/39637nnn/39637862/39637862.xml.zst",
+                "md5": _md5_hex(_SAMPLE_XML),
+                "size": len(_SAMPLE_XML),
+                "fetched": dt.date(2025, 11, 5),
+            },
+            {
+                "path": "papers/doi/10.1101%2F2024.01.15.575678/10.1101%2F2024.01.15.575678.pdf",
+                "md5": _md5_hex(_SAMPLE_PDF),
+                "size": len(_SAMPLE_PDF),
+                "fetched": dt.date(2025, 11, 5),
+            },
+            {
+                "path": "papers/99999nnn/99999999/extra.pdf",
+                "md5": "a" * 32,
+                "size": 123,
+                "fetched": dt.date(2025, 11, 5),
+            },
+        ],
+    )
+    with pytest.raises(MigrationError, match="1 extra"):
+        migrate_local(extra_root, release_id="rel-extra-copied")

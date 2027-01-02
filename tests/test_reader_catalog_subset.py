@@ -713,3 +713,144 @@ def test_export_subset_rejects_path_traversal_outside_papers(tmp_path: Path) -> 
         with pytest.raises(StoreCorruptError, match="papers/"):
             export_subset(source, target, ["39637862"])
         assert not (target / "outside-secret.txt").exists()
+
+
+def test_build_catalog_streams_multi_row_group_tables_and_deduplicates_fts_authors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    import labpaper.catalog as catalog_mod
+    from labpaper.schemas import PAPER_AUTHORS, PAPER_INFO, PAPERS, whole_row
+
+    rdir = tmp_path / "rel-stream-01"
+    rdir.mkdir()
+
+    paper_rows = [
+        whole_row(
+            PAPERS,
+            {
+                "paper": f"4000000{i}",
+                "pmid": 40000000 + i if i != 3 else None,
+                "doi": f"10.1000/p{i}" if i != 4 else None,
+                "pmcid": f"PMC40000{i}" if i == 1 else None,
+                "status": "fetched",
+            },
+        )
+        for i in range(6)
+    ]
+    info_rows = [
+        whole_row(
+            PAPER_INFO,
+            {
+                "paper": f"4000000{i}",
+                "pmid": 40000000 + i,
+                "doi": f"10.1000/info-{i}",
+                "pmcid": f"PMC90000{i}",
+                "title": f"Chromatin Paper {i}",
+                "journal": "Nature",
+                "abstract": f"UniqueToken{i} epigenomic study",
+                "authors": [{"name": "Alice Shared", "affiliations": ["Salk"]}],
+            },
+        )
+        for i in range(5)  # omit paper 5 to verify LEFT JOIN without paper_info
+    ]
+    author_rows = [
+        whole_row(
+            PAPER_AUTHORS,
+            {
+                "paper": "39999999",  # orphan before first paper
+                "position": 1,
+                "display_name": "Orphan Author",
+            },
+        ),
+        whole_row(
+            PAPER_AUTHORS,
+            {
+                "paper": "40000000",
+                "position": 1,
+                "display_name": "Alice Shared",  # duplicates paper_info.authors
+            },
+        ),
+        whole_row(
+            PAPER_AUTHORS,
+            {
+                "paper": "40000000",
+                "position": 2,
+                "display_name": "Bob Byline",
+            },
+        ),
+        whole_row(
+            PAPER_AUTHORS,
+            {
+                "paper": "40000005",
+                "position": 1,
+                "display_name": "Solo Byline",
+            },
+        ),
+    ]
+    file_rows = [
+        whole_row(
+            FILES,
+            {
+                "paper": f"4000000{i}",
+                "kind": "xml",
+                "name": f"4000000{i}.xml",
+                "path": f"papers/40000nnn/4000000{i}/4000000{i}.xml.zst",
+                "state": "held",
+            },
+        )
+        for i in range(6)
+    ]
+
+    for spec, rows in (
+        (PAPERS, paper_rows),
+        (PAPER_INFO, info_rows),
+        (PAPER_AUTHORS, author_rows),
+        (FILES, file_rows),
+    ):
+        pq.write_table(
+            pa.Table.from_pylist(rows, schema=spec.schema),
+            spec.path(rdir),
+            row_group_size=2,
+            compression="zstd",
+        )
+
+    monkeypatch.setattr(catalog_mod, "_CATALOG_BATCH_SIZE", 2)
+    db_path = build_catalog(rdir)
+    conn = open_catalog_connection(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM papers_fts").fetchone()[0] == 6
+
+        row0 = conn.execute(
+            "SELECT authors_text FROM papers_fts WHERE paper = '40000000'"
+        ).fetchone()
+        assert row0 is not None
+        assert row0["authors_text"] == "Alice Shared; Bob Byline"
+
+        # Paper 3 fell back to paper_info.pmid, paper 4 fell back to paper_info.doi.
+        row3 = conn.execute("SELECT pmid FROM papers_fts WHERE paper = '40000003'").fetchone()
+        assert row3 is not None
+        assert row3["pmid"] == "40000003"
+        row4 = conn.execute("SELECT doi FROM papers_fts WHERE paper = '40000004'").fetchone()
+        assert row4 is not None
+        assert row4["doi"] == "10.1000/info-4"
+
+        # Paper 5 has no paper_info row, yet its paper_authors byline is indexed.
+        hits_solo = conn.execute(
+            "SELECT paper FROM papers_fts WHERE papers_fts MATCH ?", ("Solo",)
+        ).fetchall()
+        assert [r["paper"] for r in hits_solo] == ["40000005"]
+
+        # Orphan author was ignored; search for it returns nothing.
+        assert (
+            conn.execute(
+                "SELECT paper FROM papers_fts WHERE papers_fts MATCH ?", ("Orphan",)
+            ).fetchall()
+            == []
+        )
+    finally:
+        conn.close()
