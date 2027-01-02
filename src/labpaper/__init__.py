@@ -77,7 +77,7 @@ if TYPE_CHECKING:
         RcloneRunner,
         SubprocessRclone,
     )
-    from labpaper.sync.lims import LimsClient
+    from labpaper.sync.lims import LimsClient, LocalMirrorSink, MirrorResult, PaperMirrorSink
     from labpaper.sync.migrate import MigrationReport, migrate_gcs, migrate_local
     from labpaper.sync.status import StoreStatus, maybe_alert_feishu, read_status, write_status
 
@@ -100,10 +100,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "LabPaperError": ("labpaper.errors", "LabPaperError"),
     "LimsClient": ("labpaper.sync.lims", "LimsClient"),
     "LinkFeed": ("labpaper.links", "LinkFeed"),
+    "LocalMirrorSink": ("labpaper.sync.lims", "LocalMirrorSink"),
     "LockError": ("labpaper.errors", "LockError"),
     "LockTimeoutError": ("labpaper.errors", "LockTimeoutError"),
     "MigrationError": ("labpaper.errors", "MigrationError"),
     "MigrationReport": ("labpaper.sync.migrate", "MigrationReport"),
+    "MirrorResult": ("labpaper.sync.lims", "MirrorResult"),
     "NotAStoreError": ("labpaper.errors", "NotAStoreError"),
     "NotModifiedError": ("labpaper.errors", "NotModifiedError"),
     "Owner": ("labpaper.store.lock", "Owner"),
@@ -111,6 +113,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PaperFile": ("labpaper.read.reader", "PaperFile"),
     "PaperInfo": ("labpaper.read.reader", "PaperInfo"),
     "PaperItem": ("labpaper.read.reader", "PaperItem"),
+    "PaperMirrorSink": ("labpaper.sync.lims", "PaperMirrorSink"),
     "PaperReader": ("labpaper.read.reader", "PaperReader"),
     "PaperTables": ("labpaper.store.tables", "PaperTables"),
     "PdfDependencyError": ("labpaper.errors", "PdfDependencyError"),
@@ -187,10 +190,12 @@ __all__ = [
     "LabPaperError",
     "LimsClient",
     "LinkFeed",
+    "LocalMirrorSink",
     "LockError",
     "LockTimeoutError",
     "MigrationError",
     "MigrationReport",
+    "MirrorResult",
     "NotAStoreError",
     "NotModifiedError",
     "Owner",
@@ -198,6 +203,7 @@ __all__ = [
     "PaperFile",
     "PaperInfo",
     "PaperItem",
+    "PaperMirrorSink",
     "PaperReader",
     "PaperTables",
     "PdfDependencyError",

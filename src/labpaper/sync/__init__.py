@@ -58,7 +58,11 @@ from labpaper.sync.inbox import (
 )
 from labpaper.sync.lims import (
     DEFAULT_SIGNED_URL_TTL_SECONDS,
+    MIRROR_STATE_FILENAME,
     LimsClient,
+    LocalMirrorSink,
+    MirrorResult,
+    PaperMirrorSink,
 )
 from labpaper.sync.migrate import (
     LEGACY_ATTEMPTS_TABLE,
@@ -92,6 +96,7 @@ __all__ = [
     "LEGACY_REQUIRED_TABLES",
     "MAX_DELETE_SHARE",
     "MAX_SIGNED_URL_SECONDS",
+    "MIRROR_STATE_FILENAME",
     "MUTABLE_TABLES",
     "PAYLOAD_DIR",
     "READY_FILENAME",
@@ -109,9 +114,12 @@ __all__ = [
     "GcsObject",
     "GoogleCloudStorageBackend",
     "LimsClient",
+    "LocalMirrorSink",
     "MigrationError",
     "MigrationReport",
+    "MirrorResult",
     "NotModifiedError",
+    "PaperMirrorSink",
     "PreconditionFailedError",
     "RcloneError",
     "RcloneRunner",
