@@ -118,6 +118,14 @@ def status(
         Path | None,
         typer.Option("--credentials", help="Service-account JSON key file for GCS."),
     ] = None,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            envvar="GOOGLE_CLOUD_PROJECT",
+            help="Optional GCP project ID for GCS.",
+        ),
+    ] = None,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print status as canonical JSON."),
@@ -138,7 +146,9 @@ def status(
     """Inspect ``current/status.json`` from a local store or GCS bucket."""
     try:
         if bucket is not None:
-            backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+            backend = GoogleCloudStorageBackend(
+                bucket, prefix=prefix, credentials_path=credentials, project=project
+            )
             current = read_status(backend)
         else:
             store_root = resolve_root(root)
@@ -179,6 +189,14 @@ def compact(
         Path | None,
         typer.Option("--credentials", help="Service-account JSON key file for GCS."),
     ] = None,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            envvar="GOOGLE_CLOUD_PROJECT",
+            help="Optional GCP project ID for GCS.",
+        ),
+    ] = None,
     work_dir: Annotated[
         Path | None,
         typer.Option("--work-dir", help="Local scratch directory for release staging."),
@@ -197,7 +215,9 @@ def compact(
     ] = "",
 ) -> None:
     """Fold ready inbox batches into one immutable GCS release and CAS-flip ``current/head.json``."""
-    backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+    backend = GoogleCloudStorageBackend(
+        bucket, prefix=prefix, credentials_path=credentials, project=project
+    )
     rclone = SubprocessRclone() if remote_prefix else None
     try:
         if work_dir is not None:
@@ -248,6 +268,14 @@ def pull_delta(
         Path | None,
         typer.Option("--credentials", help="Service-account JSON key file for GCS."),
     ] = None,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            envvar="GOOGLE_CLOUD_PROJECT",
+            help="Optional GCP project ID for GCS.",
+        ),
+    ] = None,
     keys_file: Annotated[
         Path | None,
         typer.Option("--keys", help="Optional file of paper keys for selective pull."),
@@ -259,7 +287,9 @@ def pull_delta(
 ) -> None:
     """Phase 1 (login node): pull release metadata and bounded ``papers/`` delta into staging."""
     selected = _read_keys(keys_file, key) if (keys_file is not None or key) else None
-    backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+    backend = GoogleCloudStorageBackend(
+        bucket, prefix=prefix, credentials_path=credentials, project=project
+    )
     rclone = SubprocessRclone()
     try:
         summary = run_pull_delta(
@@ -318,9 +348,19 @@ def push_batch(
         Path | None,
         typer.Option("--credentials", help="Service-account JSON key file for GCS."),
     ] = None,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            envvar="GOOGLE_CLOUD_PROJECT",
+            help="Optional GCP project ID for GCS.",
+        ),
+    ] = None,
 ) -> None:
     """Phase 3 (login node): upload a compute-produced batch and commit ``_READY.json``."""
-    backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+    backend = GoogleCloudStorageBackend(
+        bucket, prefix=prefix, credentials_path=credentials, project=project
+    )
     rclone = SubprocessRclone()
     try:
         marker = run_push_batch(backend, rclone, remote_root, batch_dir, site, batch_id)
@@ -348,6 +388,14 @@ def migrate_from_labdata(
         Path | None,
         typer.Option("--credentials", help="Service-account JSON key file for GCS."),
     ] = None,
+    project: Annotated[
+        str | None,
+        typer.Option(
+            "--project",
+            envvar="GOOGLE_CLOUD_PROJECT",
+            help="Optional GCP project ID for GCS.",
+        ),
+    ] = None,
     release_id: Annotated[
         str | None,
         typer.Option("--release-id", help="Explicit immutable release ID for the initial release."),
@@ -370,7 +418,9 @@ def migrate_from_labdata(
 
     try:
         if bucket is not None:
-            backend = GoogleCloudStorageBackend(bucket, prefix=prefix, credentials_path=credentials)
+            backend = GoogleCloudStorageBackend(
+                bucket, prefix=prefix, credentials_path=credentials, project=project
+            )
             with tempfile.TemporaryDirectory(prefix="labpaper-migrate-") as tmp:
                 report = migrate_gcs(
                     backend,
