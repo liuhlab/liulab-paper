@@ -9,12 +9,14 @@ from collections.abc import Collection, Iterable
 from typing import Any
 
 from labpaper.keys import is_local_key, new_local_key, paper_key
-from labpaper.paths import utc_stamp
-from labpaper.schemas import SOURCE_TYPES
-from labpaper.tables import PaperTables
-
-#: Entry source types that elevate a paper to priority status when active.
-NON_GEO_SOURCES: frozenset[str] = frozenset(s for s in SOURCE_TYPES if s != "geo_link")
+from labpaper.store.layout import utc_stamp
+from labpaper.store.release import (
+    NON_GEO_SOURCES,
+    is_priority_paper,
+    sync_priority_flags,
+)
+from labpaper.store.schemas import SOURCE_TYPES
+from labpaper.store.tables import PaperTables
 
 #: Canonical ``note_id`` used in ``curation_notes`` for a paper's promotion flag.
 PROMOTION_NOTE_ID = "priority_promoted"
@@ -27,19 +29,51 @@ def _resolve_existing_or_canonical(tables: PaperTables, paper: str) -> str:
 def is_priority(tables: PaperTables, paper: str) -> bool:
     """Return whether ``paper`` has at least one active non-GEO provenance source."""
     key = _resolve_existing_or_canonical(tables, paper)
-    return any(
-        src["paper"] == key
-        and src["source_type"] in NON_GEO_SOURCES
-        and src.get("active") is not False
-        for src in tables.sources
-    )
+    return is_priority_paper(key, tables.sources_for(key))
 
 
 def _sync_paper_priority(tables: PaperTables, key: str) -> bool:
-    priority = is_priority(tables, key)
+    sources = tables.sources_for(key)
     if key in tables.papers:
-        tables.papers[key]["priority"] = priority
-    return priority
+        return key in sync_priority_flags((tables.papers[key],), sources)
+    return is_priority_paper(key, sources)
+
+
+def finalize_demotion(
+    tables: PaperTables,
+    paper: str,
+    *,
+    reason: str = "demoted",
+) -> tuple[bool, int]:
+    """Refresh ``priority`` for ``paper`` and non-destructively close ``lost`` items if demoted.
+
+    Never deletes downloaded physical files. When no active non-GEO source remains in
+    ``paper_sources``, clears ``papers[key]["priority"]`` to ``False`` and transitions every
+    open ``lost`` row in ``paper_items`` to ``superseded`` with ``note=reason``.
+
+    Parameters
+    ----------
+    tables : PaperTables
+        Loaded mutable store tables updated in place.
+    paper : str
+        Canonical or raw paper identifier.
+    reason : str
+        Note recorded on closed ``paper_items`` rows (default ``"demoted"``).
+
+    Returns
+    -------
+    tuple of (bool, int)
+        ``(still_priority, closed_lost_items)``.
+    """
+    key = _resolve_existing_or_canonical(tables, paper)
+    still_priority = _sync_paper_priority(tables, key)
+    closed_lost = 0
+    if not still_priority:
+        for item in tables.items_for(key):
+            if item.get("state") == "lost":
+                tables.put_item({**item, "state": "superseded", "note": reason})
+                closed_lost += 1
+    return still_priority, closed_lost
 
 
 def add_source(
@@ -108,8 +142,8 @@ def add_source(
     _sync_paper_priority(tables, key)
     return next(
         s
-        for s in tables.sources
-        if s["paper"] == key and s["source_type"] == source_type and s["source_id"] == source_id
+        for s in tables.sources_for(key)
+        if s["source_type"] == source_type and s["source_id"] == source_id
     )
 
 
@@ -221,12 +255,8 @@ def demote_paper(
         set(NON_GEO_SOURCES) if source_types is None else set(source_types) & set(NON_GEO_SOURCES)
     )
 
-    for src in list(tables.sources):
-        if (
-            src["paper"] == key
-            and src["source_type"] in target_types
-            and src.get("active") is not False
-        ):
+    for src in tables.sources_for(key):
+        if src["source_type"] in target_types and src.get("active") is not False:
             tables.put_source({**src, "active": False, "note": note or src.get("note")})
 
     for existing_note in list(tables.curation_notes):
@@ -239,14 +269,8 @@ def demote_paper(
                 {**existing_note, "deleted": True, "author": actor, "updated_at": ts}
             )
 
-    still_priority = _sync_paper_priority(tables, key)
-    closed_lost = 0
-    if not still_priority:
-        reason_note = f"demoted: {note}" if note else "demoted"
-        for item in list(tables.items):
-            if item["paper"] == key and item.get("state") == "lost":
-                tables.put_item({**item, "state": "superseded", "note": reason_note})
-                closed_lost += 1
+    reason_note = f"demoted: {note}" if note else "demoted"
+    still_priority, closed_lost = finalize_demotion(tables, key, reason=reason_note)
 
     tables.append_audit(
         {
