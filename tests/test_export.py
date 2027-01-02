@@ -12,7 +12,9 @@ from typer.testing import CliRunner
 from labpaper.cli import app
 from labpaper.keys import new_local_key
 from labpaper.read import (
+    AuthorEntry,
     Paper,
+    PaperInfo,
     PaperReader,
     export_bibtex,
     export_citations,
@@ -23,47 +25,93 @@ from labpaper.read import (
 from labpaper.store.tiny import TinyPaper, build_tiny_store
 
 
-def test_export_bibtex_formatting_escaping_and_key_dedup(tmp_path: Path) -> None:
-    store = build_tiny_store(
-        tmp_path / "store",
-        [
-            TinyPaper(
-                key="39637862",
-                title="Epigenomic Atlas: 100% DNA & RNA_seq {v2} $5 #1 ~^\\",
-                journal="Nature & Genetics",
-                published=dt.date(2025, 3, 15),
-                doi="10.1038/s41586-025-00001_x",
-                pmcid="PMC1234567",
-                abstract="Line one.\nLine two with 50% & #tags.",
-                authors=(
-                    {"name": "Müller, François"},
-                    {"name": "Ada Lovelace"},
-                    {"name": "ENCODE Consortium"},
-                ),
-            ),
-            TinyPaper(
-                key="39637863",
-                title="Epigenomic Follow-Up Study",
-                journal="Nature",
-                published=dt.date(2025, 6, 1),
-                doi="10.1038/s41586-025-00002-y",
-                authors=({"name": "François Müller"},),
-            ),
-            TinyPaper(
-                key="39637864",
-                title="Epigenomic Third Paper",
-                journal="Science",
-                published=dt.date(2025, 9, 10),
-                authors=({"name": "Müller F A"},),
-            ),
-        ],
+def _make_paper(
+    key: str,
+    *,
+    title: str | None = None,
+    journal: str | None = None,
+    published: dt.date | None = None,
+    doi: str | None = None,
+    other_dois: tuple[str, ...] = (),
+    pmcid: str | None = None,
+    abstract: str | None = None,
+    authors: tuple[str, ...] = (),
+    publication_types: tuple[str, ...] = (),
+    tags: tuple[str, ...] = (),
+    collections: tuple[str, ...] = (),
+    starred: bool = False,
+    status: str | None = "fetched",
+    with_info: bool = True,
+) -> Paper:
+    pmid = int(key) if key.isdigit() else None
+    info = (
+        PaperInfo(
+            paper=key,
+            pmid=pmid,
+            pmcid=pmcid,
+            doi=doi,
+            title=title,
+            journal=journal,
+            published=published,
+            authors=tuple(AuthorEntry(name=name) for name in authors),
+            abstract=abstract,
+            publication_types=publication_types,
+        )
+        if with_info
+        else None
+    )
+    return Paper(
+        key=key,
+        pmid=pmid,
+        pmcid=pmcid,
+        doi=doi,
+        other_dois=other_dois,
+        openalex=None,
+        published=published,
+        status=status,
+        reason=None,
+        priority=True,
+        info=info,
+        files=(),
+        items=(),
+        starred=starred,
+        collections=collections,
+        tags=tags,
     )
 
-    with PaperReader.open(store) as reader:
-        papers = reader.list_papers()
-        bib = export_bibtex(papers)
-        bib_again = export_citations(papers, fmt="bibtex")
-        single_bib = export_bibtex(papers[0])
+
+def test_export_bibtex_formatting_escaping_and_key_dedup() -> None:
+    papers = [
+        _make_paper(
+            "39637862",
+            title="Epigenomic Atlas: 100% DNA & RNA_seq {v2} $5 #1 ~^\\",
+            journal="Nature & Genetics",
+            published=dt.date(2025, 3, 15),
+            doi="10.1038/s41586-025-00001_x",
+            pmcid="PMC1234567",
+            abstract="Line one.\nLine two with 50% & #tags.",
+            authors=("Müller, François", "Ada Lovelace", "ENCODE Consortium"),
+        ),
+        _make_paper(
+            "39637863",
+            title="Epigenomic Follow-Up Study",
+            journal="Nature",
+            published=dt.date(2025, 6, 1),
+            doi="10.1038/s41586-025-00002-y",
+            authors=("François Müller",),
+        ),
+        _make_paper(
+            "39637864",
+            title="Epigenomic Third Paper",
+            journal="Science",
+            published=dt.date(2025, 9, 10),
+            authors=("Müller F A",),
+        ),
+    ]
+
+    bib = export_bibtex(papers)
+    bib_again = export_citations(papers, fmt="bibtex")
+    single_bib = export_bibtex(papers[0])
 
     assert bib == bib_again
     assert bib.endswith("\n")
@@ -99,59 +147,39 @@ def test_export_bibtex_formatting_escaping_and_key_dedup(tmp_path: Path) -> None
     assert labpaper.to_csl_json is to_csl_json
 
 
-def test_export_ris_formatting_and_multiple_records(tmp_path: Path) -> None:
-    store = build_tiny_store(
-        tmp_path / "store",
-        [
-            TinyPaper(
-                key="39637862",
-                title="Epigenomic\nAtlas of Cortical Neurons",
-                journal="Nature Neuroscience",
-                published=dt.date(2025, 4, 2),
-                doi="10.1038/s41593-025-00001-x",
-                pmcid="PMC7654321",
-                abstract="First line.\r\nSecond line.",
-                authors=(
-                    {"name": "Ada Lovelace"},
-                    {"name": "Maria van der Berg"},
-                    {"name": "ENCODE Consortium"},
-                ),
-            ),
-            TinyPaper(
-                key="10.1101/2025.01.05.123456",
-                title="A Conference Proceedings Paper",
-                journal="RECOMB 2025",
-                published=dt.date(2025, 5, 1),
-                doi="10.1101/2025.01.05.123456",
-                publication_type=("conference-paper",),
-                authors=({"name": "Charles Babbage"},),
-            ),
-        ],
-        curation_notes=(
-            {
-                "paper": "39637862",
-                "note_id": "tag:epigenomics",
-                "kind": "tag",
-                "value": "epigenomics",
-                "author": "alice",
-                "updated_at": "2025-04-03T00:00:00Z",
-                "deleted": False,
-            },
+def test_export_ris_formatting_and_multiple_records() -> None:
+    papers = [
+        _make_paper(
+            "10.1101/2025.01.05.123456",
+            title="A Conference Proceedings Paper",
+            journal="RECOMB 2025",
+            published=dt.date(2025, 5, 1),
+            doi="10.1101/2025.01.05.123456",
+            publication_types=("conference-paper",),
+            authors=("Charles Babbage",),
         ),
-    )
+        _make_paper(
+            "39637862",
+            title="Epigenomic\nAtlas of Cortical Neurons",
+            journal="Nature Neuroscience",
+            published=dt.date(2025, 4, 2),
+            doi="10.1038/s41593-025-00001-x",
+            pmcid="PMC7654321",
+            abstract="First line.\r\nSecond line.",
+            authors=("Ada Lovelace", "Maria van der Berg", "ENCODE Consortium"),
+            tags=("epigenomics",),
+        ),
+    ]
 
-    with PaperReader.open(store) as reader:
-        papers = reader.list_papers()
-        ris = export_ris(papers)
-        ris_via_dispatch = export_citations(papers, fmt="ris")
-        single_ris = export_ris(papers[0])
+    ris = export_ris(papers)
+    ris_via_dispatch = export_citations(papers, fmt="ris")
+    single_ris = export_ris(papers[0])
 
     assert ris == ris_via_dispatch
     assert ris.endswith("ER  - \n")
     records = [block for block in ris.rstrip("\n").split("\n\n") if block.strip()]
     assert len(records) == 2
 
-    # First record sorted by key is DOI preprint/conference paper, second is PMID 39637862.
     conf_lines = records[0].splitlines()
     assert conf_lines[0] == "TY  - CONF"
     assert "ID  - 10.1101/2025.01.05.123456" in conf_lines
@@ -185,60 +213,33 @@ def test_export_ris_formatting_and_multiple_records(tmp_path: Path) -> None:
     assert export_ris([]) == ""
 
 
-def test_export_csl_json_structure_and_serialization(tmp_path: Path) -> None:
-    store = build_tiny_store(
-        tmp_path / "store",
-        [
-            TinyPaper(
-                key="39637862",
-                title="Methylation Atlas of Human Brain",
-                journal="Nature",
-                published=dt.date(2025, 2, 14),
-                doi="10.1038/s41586-025-00100-1",
-                pmcid="PMC9988776",
-                abstract="Single-cell methylation profiles.",
-                authors=(
-                    {"name": "Ada Lovelace"},
-                    {"name": "ENCODE Consortium"},
-                ),
-            ),
-            TinyPaper(
-                key="10.1101/2025.03.01.555555",
-                title="Draft Single-Cell Method",
-                published=dt.date(2025, 3, 1),
-                doi="10.1101/2025.03.01.555555",
-                publication_type=("preprint",),
-                authors=({"name": "Charles Babbage"},),
-            ),
-        ],
-        curation_notes=(
-            {
-                "paper": "39637862",
-                "note_id": "tag:brain",
-                "kind": "tag",
-                "value": "brain",
-                "author": "alice",
-                "updated_at": "2025-02-15T00:00:00Z",
-                "deleted": False,
-            },
-            {
-                "paper": "39637862",
-                "note_id": "tag:methylation",
-                "kind": "tag",
-                "value": "methylation",
-                "author": "alice",
-                "updated_at": "2025-02-15T00:00:00Z",
-                "deleted": False,
-            },
+def test_export_csl_json_structure_and_serialization() -> None:
+    papers = [
+        _make_paper(
+            "10.1101/2025.03.01.555555",
+            title="Draft Single-Cell Method",
+            published=dt.date(2025, 3, 1),
+            doi="10.1101/2025.03.01.555555",
+            publication_types=("preprint",),
+            authors=("Charles Babbage",),
         ),
-    )
+        _make_paper(
+            "39637862",
+            title="Methylation Atlas of Human Brain",
+            journal="Nature",
+            published=dt.date(2025, 2, 14),
+            doi="10.1038/s41586-025-00100-1",
+            pmcid="PMC9988776",
+            abstract="Single-cell methylation profiles.",
+            authors=("Ada Lovelace", "ENCODE Consortium"),
+            tags=("brain", "methylation"),
+        ),
+    ]
 
-    with PaperReader.open(store) as reader:
-        papers = reader.list_papers()
-        items = to_csl_json(papers)
-        raw_json = export_csl_json(papers)
-        via_dispatch = export_citations(papers, fmt="csl-json")
-        single_items = to_csl_json(papers[1])
+    items = to_csl_json(papers)
+    raw_json = export_csl_json(papers)
+    via_dispatch = export_citations(papers, fmt="csl-json")
+    single_items = to_csl_json(papers[1])
 
     assert raw_json == via_dispatch
     assert raw_json.endswith("\n")
@@ -276,44 +277,25 @@ def test_export_csl_json_structure_and_serialization(tmp_path: Path) -> None:
     assert export_csl_json([]) == "[]\n"
 
 
-def test_export_pre_doi_local_manuscript_with_partial_metadata(tmp_path: Path) -> None:
+def test_export_pre_doi_local_manuscript_with_partial_metadata() -> None:
     local_partial = new_local_key()
     local_bare = new_local_key()
-    store = build_tiny_store(
-        tmp_path / "store",
-        [
-            TinyPaper(
-                key=local_partial,
-                title="Draft: Single-Cell Atlas & QC (100%)",
-                publication_type=(),
-                status="manual",
-            ),
-        ],
-    )
 
-    bare_paper = Paper(
-        key=local_bare,
-        pmid=None,
-        pmcid=None,
-        doi=None,
-        other_dois=(),
-        openalex=None,
-        published=None,
+    partial_paper = _make_paper(
+        local_partial,
+        title="Draft: Single-Cell Atlas & QC (100%)",
         status="manual",
-        reason=None,
-        priority=True,
-        info=None,
-        files=(),
-        items=(),
+    )
+    bare_paper = _make_paper(
+        local_bare,
+        status="manual",
+        with_info=False,
     )
 
-    with PaperReader.open(store) as reader:
-        partial_paper = reader.paper(local_partial)
-        assert partial_paper is not None
-        papers = [partial_paper, bare_paper]
-        bib = export_bibtex(papers)
-        ris = export_ris(papers)
-        csl_raw = export_csl_json(papers)
+    papers = [partial_paper, bare_paper]
+    bib = export_bibtex(papers)
+    ris = export_ris(papers)
+    csl_raw = export_csl_json(papers)
 
     # No None literals leaked into any format.
     for rendered in (bib, ris, csl_raw):
@@ -353,13 +335,15 @@ def test_export_pre_doi_local_manuscript_with_partial_metadata(tmp_path: Path) -
     ]
 
 
-def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> None:
-    store = build_tiny_store(
-        tmp_path / "store",
+@pytest.fixture(scope="module")
+def shared_export_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("export-store") / "store"
+    return build_tiny_store(
+        root,
         [
             TinyPaper(
                 key="39637862",
-                title="Starred Epigenomics Paper",
+                title="Epigenomic Atlas",
                 journal="Nature",
                 published=dt.date(2025, 1, 10),
                 doi="10.1038/s41586-025-00010-1",
@@ -368,7 +352,7 @@ def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> N
             ),
             TinyPaper(
                 key="39637863",
-                title="Unstarred Epigenomics Paper",
+                title="Analytical Engine Notes",
                 journal="Science",
                 published=dt.date(2025, 2, 10),
                 doi="10.1126/science.2025.0002",
@@ -383,6 +367,7 @@ def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> N
                 authors=({"name": "Grace Hopper"},),
             ),
         ],
+        release_id="rel-export-01",
         curation_notes=(
             {
                 "paper": "39637862",
@@ -430,6 +415,15 @@ def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> N
                 "deleted": False,
             },
             {
+                "paper": "39637863",
+                "note_id": "tag:classic",
+                "kind": "tag",
+                "value": "classic",
+                "author": "alice",
+                "updated_at": "2025-04-01T00:00:00Z",
+                "deleted": False,
+            },
+            {
                 "paper": "39637864",
                 "note_id": "tag:methods",
                 "kind": "tag",
@@ -441,7 +435,9 @@ def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> N
         ),
     )
 
-    with PaperReader.open(store) as reader:
+
+def test_export_filtered_by_keys_collection_tag_and_starred(shared_export_store: Path) -> None:
+    with PaperReader.open(shared_export_store) as reader:
         # Filter by collection (case-insensitive via PaperReader.list_papers).
         col_items = json.loads(export_citations(reader, fmt="csl-json", collection="reading-list"))
         assert [item["id"] for item in col_items] == ["39637862", "39637863"]
@@ -490,65 +486,17 @@ def test_export_filtered_by_keys_collection_tag_and_starred(tmp_path: Path) -> N
             export_citations(reader, fmt="endnote")
 
 
-def test_cli_export_formats_filters_catalog_and_output_options(tmp_path: Path) -> None:
+def test_cli_export_formats_filters_catalog_and_output_options(
+    tmp_path: Path,
+    shared_export_store: Path,
+) -> None:
     from labpaper.store.catalog import CATALOG_FILENAME
 
-    store = build_tiny_store(
-        tmp_path / "store",
-        [
-            TinyPaper(
-                key="39637862",
-                title="Epigenomic Atlas",
-                journal="Nature",
-                published=dt.date(2025, 1, 5),
-                doi="10.1038/s41586-025-00001-x",
-                authors=({"name": "Ada Lovelace"},),
-            ),
-            TinyPaper(
-                key="39637863",
-                title="Analytical Engine Notes",
-                journal="Science",
-                published=dt.date(2025, 2, 10),
-                doi="10.1126/science.2025.0002",
-                authors=({"name": "Charles Babbage"},),
-            ),
-        ],
-        release_id="rel-cli-01",
-        curation_notes=(
-            {
-                "paper": "39637862",
-                "note_id": "star",
-                "kind": "star",
-                "value": "star",
-                "author": "alice",
-                "updated_at": "2025-04-01T00:00:00Z",
-                "deleted": False,
-            },
-            {
-                "paper": "39637862",
-                "note_id": "col:core",
-                "kind": "collection",
-                "value": "core",
-                "author": "alice",
-                "updated_at": "2025-04-01T00:00:00Z",
-                "deleted": False,
-            },
-            {
-                "paper": "39637863",
-                "note_id": "tag:classic",
-                "kind": "tag",
-                "value": "classic",
-                "author": "alice",
-                "updated_at": "2025-04-01T00:00:00Z",
-                "deleted": False,
-            },
-        ),
-    )
-    catalog_path = store / "releases" / "rel-cli-01" / CATALOG_FILENAME
+    catalog_path = shared_export_store / "releases" / "rel-export-01" / CATALOG_FILENAME
     runner = CliRunner()
 
     # 1. Default BibTeX to stdout from --root filtered by --starred.
-    res_bib = runner.invoke(app, ["export", "--root", str(store), "--starred"])
+    res_bib = runner.invoke(app, ["export", "--root", str(shared_export_store), "--starred"])
     assert res_bib.exit_code == 0, res_bib.output
     assert "@article{lovelace2025epigenomic," in res_bib.output
     assert "babbage2025" not in res_bib.output
@@ -560,7 +508,7 @@ def test_cli_export_formats_filters_catalog_and_output_options(tmp_path: Path) -
         [
             "export",
             "--root",
-            str(store),
+            str(shared_export_store),
             "--format",
             "ris",
             "--tag",
@@ -606,18 +554,18 @@ def test_cli_export_formats_filters_catalog_and_output_options(tmp_path: Path) -
             "--format",
             "csl-json",
             "--collection",
-            "core",
+            "reading-list",
         ],
     )
     assert res_col.exit_code == 0, res_col.output
-    assert [item["id"] for item in json.loads(res_col.output)] == ["39637862"]
+    assert [item["id"] for item in json.loads(res_col.output)] == ["39637862", "39637863"]
 
     # 5. Invalid format and conflicting --root + --catalog exit with code 2.
-    bad_fmt = runner.invoke(app, ["export", "--root", str(store), "--format", "xml"])
+    bad_fmt = runner.invoke(app, ["export", "--root", str(shared_export_store), "--format", "xml"])
     assert bad_fmt.exit_code == 2
 
     both_sources = runner.invoke(
-        app, ["export", "--root", str(store), "--catalog", str(catalog_path)]
+        app, ["export", "--root", str(shared_export_store), "--catalog", str(catalog_path)]
     )
     assert both_sources.exit_code == 2
 

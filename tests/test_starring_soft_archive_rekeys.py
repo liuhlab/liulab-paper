@@ -1,4 +1,4 @@
-"""Tests for shared starring (kind=star), curated soft-archive, and paper_rekeys (#46)."""
+"""Tests for shared starring (kind=star), curated soft-archive, and paper_rekeys."""
 
 from __future__ import annotations
 
@@ -588,16 +588,18 @@ def test_compactor_preserves_paper_rekeys_history_across_releases(tmp_path: Path
     )
     compact(backend, tmp_path / "work-hop2", release_id="rel-002", today=today)
 
-    # Release 3 applies an unrelated curation batch (no paper_rekeys ops).
-    curate_star(
+    # Release 3 applies a GCS-mode curation batch using the old local_key (tests rekey resolution
+    # in _resolve_existing_gcs_paper as well as preservation of paper_rekeys history).
+    res_star = curate_star(
         None,
-        pmid_key,
+        local_key,
         starred=True,
         actor="alice",
         now="2026-06-07T10:00:00Z",
         gcs_backend=backend,
         batch_id="star-after-rekey",
     )
+    assert res_star["paper_key"] == pmid_key
     compact(backend, tmp_path / "work-star", release_id="rel-003", today=today)
 
     cat_path = tmp_path / "rel3.sqlite"

@@ -11,6 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from _fake_http import FakeResponse, FakeTransport
+from labpaper.acquire.daily import build_daily_queue
 from labpaper.acquire.ladder import EMBARGO_DAYS, settle, standing
 from labpaper.acquire.lifecycle import StoreLifecycle
 from labpaper.acquire.openalex import Account
@@ -184,6 +185,9 @@ def test_recent_paper_stays_waiting_pmc_embargo_at_default_365(tmp_path: Path) -
     reloaded = PaperTables.load(store, today)
     assert reloaded.papers["40200001"]["status"] == "waiting"
     assert reloaded.papers["40200001"]["reason"] == "pmc-embargo"
+    # Without today, default embargo skips stored pmc-embargo rows, while embargo_days=0 includes them.
+    assert build_daily_queue(reloaded, today=None, embargo_days=365) == []
+    assert build_daily_queue(reloaded, today=None, embargo_days=0) == ["40200001"]
 
 
 def test_recent_oa_paper_fetched_immediately_at_embargo_zero(tmp_path: Path) -> None:
@@ -277,15 +281,26 @@ def test_tier2_author_polling_in_curated_mode_embargo_zero(tmp_path: Path) -> No
     )
     tables.save(today)
 
-    def _work(work_id: str, pmid: str, doi: str, title: str, *, has_pdf: bool) -> dict[str, object]:
+    def _work(
+        work_id: str,
+        pmid: str,
+        doi: str,
+        title: str,
+        *,
+        has_pdf: bool,
+        pmcid: str | None = None,
+    ) -> dict[str, object]:
+        ids: dict[str, str] = {
+            "openalex": f"https://openalex.org/{work_id}",
+            "pmid": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}",
+            "doi": f"https://doi.org/{doi}",
+        }
+        if pmcid:
+            ids["pmcid"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}"
         return {
             "id": f"https://openalex.org/{work_id}",
             "doi": f"https://doi.org/{doi}",
-            "ids": {
-                "openalex": f"https://openalex.org/{work_id}",
-                "pmid": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}",
-                "doi": f"https://doi.org/{doi}",
-            },
+            "ids": ids,
             "type": "article",
             "title": title,
             "publication_date": recent_str,
@@ -342,10 +357,15 @@ def test_tier2_author_polling_in_curated_mode_embargo_zero(tmp_path: Path) -> No
                                 "10.1038/s41592-026-09911-x",
                                 "Recent Paywalled Paper",
                                 has_pdf=False,
+                                pmcid="PMC9911",
                             ),
                         ],
                     }
                 )
+        if "pmc-oa-opendata" in url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            prefix = qs.get("prefix", [""])[0]
+            return FakeResponse(_empty_s3_list(prefix), status=200)
         if "content.openalex.org/works/W9910.pdf" in url:
             return FakeResponse(
                 _MINIMAL_PDF, status=200, headers={"Content-Type": "application/pdf"}
@@ -370,6 +390,9 @@ def test_tier2_author_polling_in_curated_mode_embargo_zero(tmp_path: Path) -> No
 
     assert res.authors is not None
     assert res.authors.passed == 2
+    assert len(res.pmc) == 1
+    assert res.pmc[0].paper_key == "40400002"
+    assert res.pmc[0].outcome == "absent"
     assert res.daily.openalex_fetched == 1
 
     reloaded = PaperTables.load(store, today)

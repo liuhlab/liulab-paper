@@ -77,7 +77,8 @@ def _manual_reason(outcomes_by_tier: Mapping[str, list[str]]) -> str:
     return "no-route"
 
 
-def _validate_embargo_days(embargo_days: int) -> int:
+def validate_embargo_days(embargo_days: int) -> int:
+    """Validate that ``embargo_days`` is a non-negative integer (rejecting booleans)."""
     if isinstance(embargo_days, bool) or embargo_days < 0:
         raise ValueError(f"embargo_days must be >= 0, got {embargo_days!r}")
     return embargo_days
@@ -112,7 +113,7 @@ def standing(
         ``(status, reason, next_tier)`` where ``status`` is one of ``fetched``, ``waiting``,
         ``manual``, or ``skipped``.
     """
-    days = _validate_embargo_days(embargo_days)
+    days = validate_embargo_days(embargo_days)
 
     if paper_row.get("status") == "skipped" and paper_row.get("reason") in NOT_PAPERS:
         return ("skipped", str(paper_row["reason"]), None)
@@ -203,7 +204,7 @@ def settle(
     embargo_days : int
         Publication embargo window in days; ``0`` disables the embargo wait.
     """
-    days = _validate_embargo_days(embargo_days)
+    days = validate_embargo_days(embargo_days)
     sync_priority_flags(tables.papers.values(), tables.sources)
 
     for key, paper_row in tables.papers.items():

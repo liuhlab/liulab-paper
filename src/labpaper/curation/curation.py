@@ -19,12 +19,14 @@ from labpaper.store.release import (
     is_priority_paper,
     read_gcs_head,
     resolve_paper_key,
+    resolve_rekey_chain,
     sync_priority_flags,
 )
 from labpaper.store.schemas import (
     CURATION_NOTES,
     PAPER_INFO,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     SOURCE_TYPES,
@@ -73,14 +75,25 @@ def read_gcs_release_tables(
     return head.release_id, rows_by_name
 
 
-def resolve_key_in_rows(paper: str, paper_rows: Iterable[dict[str, Any]]) -> tuple[str, bool]:
-    """Resolve ``paper`` against ``papers`` rows, returning ``(canonical_key, exists)``."""
+def resolve_key_in_rows(
+    paper: str,
+    paper_rows: Iterable[dict[str, Any]],
+    rekey_rows: Iterable[dict[str, Any]] = (),
+) -> tuple[str, bool]:
+    """Resolve ``paper`` against ``papers`` and ``paper_rekeys`` rows."""
     rows = list(paper_rows)
     known = {str(row["paper"]) for row in rows}
-    resolved = resolve_paper_key(paper, known, build_doi_index(rows))
+    normalized = paper_key(paper)
+    if normalized in known:
+        return normalized, True
+    rekey_map = {str(row["old_key"]): str(row["new_key"]) for row in rekey_rows}
+    rekeyed = resolve_rekey_chain(rekey_map, normalized)
+    if rekeyed is not None and rekeyed in known:
+        return rekeyed, True
+    resolved = resolve_paper_key(normalized, known, build_doi_index(rows))
     if resolved is not None:
         return resolved, True
-    return paper_key(paper), False
+    return normalized, False
 
 
 def emit_curation_batch(
@@ -274,8 +287,13 @@ def _resolve_existing_gcs_paper(
 ) -> tuple[str, dict[str, list[dict[str, Any]]]]:
     if gcs_backend is None:
         return paper_key(paper), {spec.name: [] for spec in specs}
-    _, gcs_tables = read_gcs_release_tables(gcs_backend, specs)
-    key, exists = resolve_key_in_rows(paper, gcs_tables[PAPERS.name])
+    read_specs = tuple(specs) if PAPER_REKEYS in specs else (*specs, PAPER_REKEYS)
+    _, gcs_tables = read_gcs_release_tables(gcs_backend, read_specs)
+    key, exists = resolve_key_in_rows(
+        paper,
+        gcs_tables[PAPERS.name],
+        gcs_tables.get(PAPER_REKEYS.name, ()),
+    )
     if not exists:
         raise KeyError(f"paper {key!r} does not exist")
     return key, gcs_tables
@@ -878,8 +896,12 @@ def curate_add(
         if identifier is None:
             key = new_local_key()
         elif gcs_backend is not None:
-            _, gcs_tables = read_gcs_release_tables(gcs_backend, (PAPERS, PAPER_INFO))
-            key, existed = resolve_key_in_rows(identifier, gcs_tables[PAPERS.name])
+            _, gcs_tables = read_gcs_release_tables(gcs_backend, (PAPERS, PAPER_INFO, PAPER_REKEYS))
+            key, existed = resolve_key_in_rows(
+                identifier,
+                gcs_tables[PAPERS.name],
+                gcs_tables[PAPER_REKEYS.name],
+            )
             for info_row in gcs_tables[PAPER_INFO.name]:
                 if str(info_row["paper"]) == key:
                     existing_info = dict(info_row)

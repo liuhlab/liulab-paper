@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import sqlite3
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -92,11 +95,31 @@ class LocalMirrorSink:
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
         self._state_path = self._root / MIRROR_STATE_FILENAME
+        self._batch_state: dict[str, tuple[int | None, str | None]] | None = None
+        self._batch_dirty = False
 
     @property
     def root(self) -> Path:
         """Root directory of this local mirror."""
         return self._root
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Batch ``.mirror-state.json`` writes into one atomic flush on exit (even on error)."""
+        if self._batch_state is not None:
+            yield
+            return
+        self._batch_state = self._load_state()
+        self._batch_dirty = False
+        try:
+            yield
+        finally:
+            state = self._batch_state
+            dirty = self._batch_dirty
+            self._batch_state = None
+            self._batch_dirty = False
+            if dirty and state is not None:
+                self._save_state(state)
 
     def path_for(self, rel_path: str) -> Path:
         """Return the resolved path inside ``<root>/papers/`` for ``rel_path``."""
@@ -138,7 +161,7 @@ class LocalMirrorSink:
 
     def list_mirrored(self) -> dict[str, tuple[int | None, str | None]]:
         """Return currently present mirrored files mapped to persisted ``(size, md5)``."""
-        recorded = self._load_state()
+        recorded = self._batch_state if self._batch_state is not None else self._load_state()
         papers_root = self._root / PAPERS
         if not papers_root.is_dir():
             return {}
@@ -162,6 +185,10 @@ class LocalMirrorSink:
         clean = validate_papers_relpath(rel_path)
         dest = resolve_papers_path(self._root, clean)
         atomic_copy(src_path, dest)
+        if self._batch_state is not None:
+            self._batch_state[clean] = (size, md5)
+            self._batch_dirty = True
+            return
         state = self._load_state()
         state[clean] = (size, md5)
         self._save_state(state)
@@ -184,15 +211,29 @@ class LocalMirrorSink:
             except OSError:
                 break
             parent = parent.parent
+        if self._batch_state is not None:
+            if clean in self._batch_state:
+                del self._batch_state[clean]
+                self._batch_dirty = True
+            return
         state = self._load_state()
         if clean in state:
             del state[clean]
             self._save_state(state)
 
 
-def _read_catalog_files(catalog_path: Path) -> dict[str, tuple[int | None, str | None]]:
+def _read_catalog_state(
+    catalog_path: Path,
+) -> tuple[str | None, dict[str, tuple[int | None, str | None]]]:
     conn = open_catalog_connection(catalog_path)
     try:
+        release_id: str | None = None
+        try:
+            meta = conn.execute("SELECT release_id FROM meta LIMIT 1").fetchone()
+            if meta is not None and meta["release_id"]:
+                release_id = str(meta["release_id"])
+        except sqlite3.OperationalError:
+            release_id = None
         rows = conn.execute(
             "SELECT path, size, md5 FROM files WHERE path IS NOT NULL AND path != '' ORDER BY path"
         ).fetchall()
@@ -207,7 +248,7 @@ def _read_catalog_files(catalog_path: Path) -> dict[str, tuple[int | None, str |
         size = int(row["size"]) if row["size"] is not None else None
         md5 = str(row["md5"]) if row["md5"] else None
         active[clean] = (size, md5)
-    return active
+    return release_id, active
 
 
 def _matches_recorded(
@@ -544,7 +585,10 @@ class LimsClient:
                 "no synced catalog.sqlite available; call sync_catalog() or refresh() first"
             )
 
-        active = _read_catalog_files(self._catalog_path)
+        catalog_release_id, active = _read_catalog_state(self._catalog_path)
+        effective_release_id = (
+            self._release_id if self._release_id is not None else catalog_release_id
+        )
         existing = self._mirror_sink.list_mirrored()
 
         to_delete = sorted(set(existing) - set(active)) if prune else []
@@ -560,40 +604,47 @@ class LimsClient:
                 to_download.append((rel_path, expected))
 
         downloaded: list[str] = []
-        if to_download:
-            with tempfile.TemporaryDirectory(prefix="labpaper-mirror-") as tmp_root:
-                tmp_dir = Path(tmp_root)
-                for rel_path, (exp_size, exp_md5) in to_download:
-                    tmp_file = tmp_dir / Path(rel_path).name
-                    try:
-                        self._backend.download_file(rel_path, tmp_file)
-                        actual_size, actual_md5 = _measure_plain(tmp_file, rel_path)
-                        if exp_size is not None and actual_size != exp_size:
-                            raise StoreCorruptError(
-                                f"size mismatch for {rel_path}: "
-                                f"expected {exp_size}, got {actual_size}"
-                            )
-                        if exp_md5 is not None and actual_md5 != exp_md5:
-                            raise StoreCorruptError(
-                                f"MD5 mismatch for {rel_path}: expected {exp_md5}, got {actual_md5}"
-                            )
-                        self._mirror_sink.put_file(
-                            rel_path,
-                            tmp_file,
-                            size=actual_size,
-                            md5=actual_md5,
-                        )
-                        downloaded.append(rel_path)
-                    finally:
-                        tmp_file.unlink(missing_ok=True)
-
         deleted: list[str] = []
-        for rel_path in to_delete:
-            self._mirror_sink.delete(rel_path)
-            deleted.append(rel_path)
+        batch_cm = (
+            self._mirror_sink.batch()
+            if isinstance(self._mirror_sink, LocalMirrorSink)
+            else contextlib.nullcontext()
+        )
+        with batch_cm:
+            if to_download:
+                with tempfile.TemporaryDirectory(prefix="labpaper-mirror-") as tmp_root:
+                    tmp_dir = Path(tmp_root)
+                    for rel_path, (exp_size, exp_md5) in to_download:
+                        tmp_file = tmp_dir / Path(rel_path).name
+                        try:
+                            self._backend.download_file(rel_path, tmp_file)
+                            actual_size, actual_md5 = _measure_plain(tmp_file, rel_path)
+                            if exp_size is not None and actual_size != exp_size:
+                                raise StoreCorruptError(
+                                    f"size mismatch for {rel_path}: "
+                                    f"expected {exp_size}, got {actual_size}"
+                                )
+                            if exp_md5 is not None and actual_md5 != exp_md5:
+                                raise StoreCorruptError(
+                                    f"MD5 mismatch for {rel_path}: "
+                                    f"expected {exp_md5}, got {actual_md5}"
+                                )
+                            self._mirror_sink.put_file(
+                                rel_path,
+                                tmp_file,
+                                size=actual_size,
+                                md5=actual_md5,
+                            )
+                            downloaded.append(rel_path)
+                        finally:
+                            tmp_file.unlink(missing_ok=True)
+
+            for rel_path in to_delete:
+                self._mirror_sink.delete(rel_path)
+                deleted.append(rel_path)
 
         return MirrorResult(
-            release_id=self._release_id,
+            release_id=effective_release_id,
             downloaded=tuple(downloaded),
             skipped=tuple(skipped),
             deleted=tuple(deleted),

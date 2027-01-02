@@ -379,6 +379,50 @@ def note_cmd(
     typer.echo(json.dumps(result, sort_keys=True))
 
 
+def _star_command(
+    paper: str,
+    *,
+    starred: bool,
+    root: Path | None,
+    inbox_root: Path | None,
+    bucket: str | None,
+    prefix: str,
+    credentials: Path | None,
+    project: str | None,
+    site: str,
+    batch_id: str | None,
+    actor: str,
+) -> None:
+    holder = "curate-star" if starred else "curate-unstar"
+    try:
+        store_root, gcs_backend = _resolve_targets(
+            root,
+            bucket,
+            inbox_root,
+            prefix=prefix,
+            credentials=credentials,
+            project=project,
+        )
+        result = _run_curate_op(
+            store_root,
+            holder,
+            lambda tables: curate_star(
+                tables,
+                paper,
+                starred=starred,
+                actor=actor,
+                inbox_root=inbox_root,
+                gcs_backend=gcs_backend,
+                site=site,
+                batch_id=batch_id,
+            ),
+        )
+    except (LabPaperError, KeyError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps(result, sort_keys=True))
+
+
 @curate_app.command("star")
 def star_cmd(
     paper: Annotated[
@@ -396,33 +440,19 @@ def star_cmd(
     actor: _ActorOpt = "curator",
 ) -> None:
     """Mark a paper as lab-starred via shared curation records."""
-    try:
-        store_root, gcs_backend = _resolve_targets(
-            root,
-            bucket,
-            inbox_root,
-            prefix=prefix,
-            credentials=credentials,
-            project=project,
-        )
-        result = _run_curate_op(
-            store_root,
-            "curate-star",
-            lambda tables: curate_star(
-                tables,
-                paper,
-                starred=True,
-                actor=actor,
-                inbox_root=inbox_root,
-                gcs_backend=gcs_backend,
-                site=site,
-                batch_id=batch_id,
-            ),
-        )
-    except (LabPaperError, KeyError, ValueError, OSError) as exc:
-        typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
-    typer.echo(json.dumps(result, sort_keys=True))
+    _star_command(
+        paper,
+        starred=True,
+        root=root,
+        inbox_root=inbox_root,
+        bucket=bucket,
+        prefix=prefix,
+        credentials=credentials,
+        project=project,
+        site=site,
+        batch_id=batch_id,
+        actor=actor,
+    )
 
 
 @curate_app.command("unstar")
@@ -442,33 +472,19 @@ def unstar_cmd(
     actor: _ActorOpt = "curator",
 ) -> None:
     """Remove the shared lab star mark from a paper."""
-    try:
-        store_root, gcs_backend = _resolve_targets(
-            root,
-            bucket,
-            inbox_root,
-            prefix=prefix,
-            credentials=credentials,
-            project=project,
-        )
-        result = _run_curate_op(
-            store_root,
-            "curate-unstar",
-            lambda tables: curate_star(
-                tables,
-                paper,
-                starred=False,
-                actor=actor,
-                inbox_root=inbox_root,
-                gcs_backend=gcs_backend,
-                site=site,
-                batch_id=batch_id,
-            ),
-        )
-    except (LabPaperError, KeyError, ValueError, OSError) as exc:
-        typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
-    typer.echo(json.dumps(result, sort_keys=True))
+    _star_command(
+        paper,
+        starred=False,
+        root=root,
+        inbox_root=inbox_root,
+        bucket=bucket,
+        prefix=prefix,
+        credentials=credentials,
+        project=project,
+        site=site,
+        batch_id=batch_id,
+        actor=actor,
+    )
 
 
 __all__ = [

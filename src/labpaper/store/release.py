@@ -447,6 +447,25 @@ def build_doi_index(papers: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return index
 
 
+def resolve_rekey_chain(rekey_map: Mapping[str, str], key: str) -> str | None:
+    """Follow ``old_key -> new_key`` hops transitively with cycle detection.
+
+    Returns the terminal key when ``key`` is present in ``rekey_map``, or ``None`` when
+    ``key`` has no rekey entry or leads back to itself in a cycle.
+    """
+    if key not in rekey_map:
+        return None
+    cur = key
+    visited: set[str] = {cur}
+    while cur in rekey_map:
+        nxt = rekey_map[cur]
+        if nxt in visited:
+            return None if nxt == key else cur
+        visited.add(nxt)
+        cur = nxt
+    return cur
+
+
 def resolve_paper_key(
     text: str,
     paper_keys: Collection[str],

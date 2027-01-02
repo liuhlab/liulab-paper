@@ -31,6 +31,7 @@ from labpaper.store.release import (
     current_release_id,
     release_dir,
     resolve_paper_key,
+    resolve_rekey_chain,
 )
 from labpaper.store.schemas import (
     CURATION_NOTES,
@@ -305,24 +306,31 @@ def _build_paper(
     )
 
 
-def _follow_rekey(start: str, rekey_map: Mapping[str, str]) -> str | None:
-    if start not in rekey_map:
-        return None
-    cur = start
-    visited: set[str] = {cur}
-    while cur in rekey_map:
-        nxt = rekey_map[cur]
-        if nxt in visited:
-            return None if nxt == start else cur
-        visited.add(nxt)
-        cur = nxt
-    return cur
+def matches_curation_filters(
+    paper: Paper,
+    *,
+    collection: str | None = None,
+    tag: str | None = None,
+    starred: bool | None = None,
+) -> bool:
+    """Return whether ``paper`` matches optional ``collection``, ``tag``, and ``starred`` facets."""
+    if starred is not None and paper.starred is not starred:
+        return False
+    if collection is not None:
+        col_norm = collection.strip().lower()
+        if not col_norm or not any(c.lower() == col_norm for c in paper.collections):
+            return False
+    if tag is not None:
+        tag_norm = tag.strip().lower()
+        if not tag_norm or not any(t.lower() == tag_norm for t in paper.tags):
+            return False
+    return True
 
 
 def _resolve_all_rekeys(rekey_map: Mapping[str, str]) -> dict[str, str]:
     resolved: dict[str, str] = {}
     for old_key in sorted(rekey_map):
-        target = _follow_rekey(old_key, rekey_map)
+        target = resolve_rekey_chain(rekey_map, old_key)
         if target is not None:
             resolved[old_key] = target
     return resolved
@@ -425,7 +433,7 @@ class _ParquetBackend:
         return resolve_paper_key(normalized, self._papers, self._doi_index)
 
     def resolve_rekey(self, normalized: str) -> str | None:
-        return _follow_rekey(normalized, self._rekey_map)
+        return resolve_rekey_chain(self._rekey_map, normalized)
 
     def rekeys(self) -> dict[str, str]:
         return _resolve_all_rekeys(self._rekey_map)
@@ -440,23 +448,13 @@ class _ParquetBackend:
         tag: str | None = None,
         starred: bool | None = None,
     ) -> list[Paper]:
-        col_norm = collection.strip().lower() if collection is not None else None
-        tag_norm = tag.strip().lower() if tag is not None else None
-        if (collection is not None and not col_norm) or (tag is not None and not tag_norm):
-            return []
-        out: list[Paper] = []
-        for pkey in sorted(self._papers):
-            paper_obj = self._papers[pkey]
-            if starred is not None and paper_obj.starred is not starred:
-                continue
-            if col_norm is not None and not any(
-                c.lower() == col_norm for c in paper_obj.collections
-            ):
-                continue
-            if tag_norm is not None and not any(t.lower() == tag_norm for t in paper_obj.tags):
-                continue
-            out.append(paper_obj)
-        return out
+        return [
+            self._papers[pkey]
+            for pkey in sorted(self._papers)
+            if matches_curation_filters(
+                self._papers[pkey], collection=collection, tag=tag, starred=starred
+            )
+        ]
 
     def lost_items(self, canonical_key: str | None) -> list[PaperItem]:
         if canonical_key is not None:
@@ -524,6 +522,13 @@ class _SqliteBackend:
                 f"catalog release_id {self._release_id!r} does not match expected "
                 f"{expected_release!r}"
             )
+        if self._has_paper_rekeys:
+            rekey_rows = conn.execute("SELECT old_key, new_key FROM paper_rekeys").fetchall()
+            self._rekey_map: dict[str, str] = {
+                str(r["old_key"]): str(r["new_key"]) for r in rekey_rows
+            }
+        else:
+            self._rekey_map = {}
 
     def _conn(self) -> sqlite3.Connection:
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
@@ -541,40 +546,11 @@ class _SqliteBackend:
     def release_id(self) -> str:
         return self._release_id
 
-    def _load_rekey_map(self) -> dict[str, str]:
-        if not self._has_paper_rekeys:
-            return {}
-        rows = self._conn().execute("SELECT old_key, new_key FROM paper_rekeys").fetchall()
-        return {str(r["old_key"]): str(r["new_key"]) for r in rows}
-
     def resolve_rekey(self, normalized: str) -> str | None:
-        if not self._has_paper_rekeys:
-            return None
-        conn = self._conn()
-        row = conn.execute(
-            "SELECT new_key FROM paper_rekeys WHERE old_key = ?", (normalized,)
-        ).fetchone()
-        if row is None:
-            return None
-        cur = str(row["new_key"])
-        visited: set[str] = {normalized}
-        if cur in visited:
-            return None
-        visited.add(cur)
-        while True:
-            nxt_row = conn.execute(
-                "SELECT new_key FROM paper_rekeys WHERE old_key = ?", (cur,)
-            ).fetchone()
-            if nxt_row is None:
-                return cur
-            nxt = str(nxt_row["new_key"])
-            if nxt in visited:
-                return None if nxt == normalized else cur
-            visited.add(nxt)
-            cur = nxt
+        return resolve_rekey_chain(self._rekey_map, normalized)
 
     def rekeys(self) -> dict[str, str]:
-        return _resolve_all_rekeys(self._load_rekey_map())
+        return _resolve_all_rekeys(self._rekey_map)
 
     def resolve_key(self, normalized: str) -> str | None:
         conn = self._conn()

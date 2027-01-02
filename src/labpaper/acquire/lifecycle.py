@@ -16,7 +16,7 @@ from typing import Self
 
 from labpaper.acquire.daily import DEFAULT_QUOTA_PER_ACCOUNT, DailySummary, daily_pass
 from labpaper.acquire.http import HttpTransport, RateLimiter, Traffic, Transport
-from labpaper.acquire.ladder import EMBARGO_DAYS, settle
+from labpaper.acquire.ladder import EMBARGO_DAYS, settle, standing, validate_embargo_days
 from labpaper.acquire.openalex import Account, OpenAlexClient, load_accounts
 from labpaper.acquire.orchestrate import (
     EnrichResult,
@@ -75,6 +75,7 @@ class DailyPipelineResult:
     daily: DailySummary
     priority_assets: PriorityAssetsResult | None
     compaction: CompactionResult | None = None
+    pmc: tuple[PmcSyncResult, ...] = ()
 
 
 def _today_utc(today: dt.date | None) -> dt.date:
@@ -126,8 +127,7 @@ class StoreLifecycle:
         owner_gone: bool = False,
         embargo_days: int = EMBARGO_DAYS,
     ) -> None:
-        if isinstance(embargo_days, bool) or embargo_days < 0:
-            raise ValueError(f"embargo_days must be >= 0, got {embargo_days!r}")
+        days = validate_embargo_days(embargo_days)
         resolved = resolve_root(root)
         read_marker(resolved)
         self._root = resolved
@@ -139,7 +139,7 @@ class StoreLifecycle:
         self._lock_timeout = lock_timeout
         self._lock_poll = lock_poll
         self._owner_gone = owner_gone
-        self._embargo_days = embargo_days
+        self._embargo_days = days
 
     @property
     def root(self) -> Path:
@@ -374,9 +374,9 @@ class StoreLifecycle:
     ) -> tuple[DailySummary, str]:
         """Run the priority-ordered daily pass under ``store_lock`` with journaling and commit."""
         day = _today_utc(today)
-        effective_embargo = self._embargo_days if embargo_days is None else embargo_days
-        if isinstance(effective_embargo, bool) or effective_embargo < 0:
-            raise ValueError(f"embargo_days must be >= 0, got {effective_embargo!r}")
+        effective_embargo = validate_embargo_days(
+            self._embargo_days if embargo_days is None else embargo_days
+        )
         with self._locked_tables("daily", day, journal=True) as tables:
             client = self._make_openalex(
                 openalex,
@@ -545,6 +545,7 @@ class StoreLifecycle:
         enrich: bool = True,
         authors: bool = True,
         priority_assets: bool = True,
+        sync_pmc: bool | None = None,
         accounts: Sequence[Account] | None = None,
         quota_per_account: int = DEFAULT_QUOTA_PER_ACCOUNT,
         embargo_days: int | None = None,
@@ -561,15 +562,18 @@ class StoreLifecycle:
     ) -> DailyPipelineResult:
         """Execute the five-step scheduled daily pipeline in order under ``store_lock``.
 
-        Runs (1) :func:`enrich_metadata`, (2) :func:`poll_tier2_daily`, (3) :func:`daily_pass`
-        with :term:`daily journal`, (4) :func:`run_priority_assets`, optional GCS compaction,
-        and (5) :func:`write_status` (writing an error status and alerting ``feishu_webhook``
-        if any step raises).
+        Runs (1) :func:`enrich_metadata`, (2) :func:`poll_tier2_daily`, optional
+        :func:`pmc_sync` for ``pmc-sync`` papers when ``sync_pmc`` is enabled (defaulting to
+        ``True`` when ``embargo_days == 0``), (3) :func:`daily_pass` with
+        :term:`daily journal`, (4) :func:`run_priority_assets`, optional GCS compaction, and
+        (5) :func:`write_status` (writing an error status and alerting ``feishu_webhook`` if
+        any step raises).
         """
         day = _today_utc(today)
-        effective_embargo = self._embargo_days if embargo_days is None else embargo_days
-        if isinstance(effective_embargo, bool) or effective_embargo < 0:
-            raise ValueError(f"embargo_days must be >= 0, got {effective_embargo!r}")
+        effective_embargo = validate_embargo_days(
+            self._embargo_days if embargo_days is None else embargo_days
+        )
+        run_pmc = (effective_embargo == 0) if sync_pmc is None else sync_pmc
         pm_client = self._make_pubmed(pubmed, limiter=pubmed_limiter)
         oa_client = self._make_openalex(openalex, accounts=accounts, limiter=openalex_limiter)
         h_lim = host_limiter if host_limiter is not None else RateLimiter(1.0, 1, sleep=self._sleep)
@@ -598,6 +602,35 @@ class StoreLifecycle:
                         pubmed=pm_client,
                         today=day,
                     )
+                pmc_res: list[PmcSyncResult] = []
+                if run_pmc:
+                    pmc_targets = [
+                        key
+                        for key, row in sorted(tables.papers.items())
+                        if standing(
+                            row,
+                            tables.files_for(key),
+                            tables.attempts_for(key),
+                            day,
+                            embargo_days=effective_embargo,
+                        )[2]
+                        == "pmc"
+                    ]
+                    if pmc_targets:
+                        pmc_lim = RateLimiter(20.0, 4, sleep=self._sleep)
+                        pmc_res = pmc_sync(
+                            tables,
+                            self.transport,
+                            pmc_lim,
+                            day,
+                            paper_keys=pmc_targets,
+                            supplement_max_bytes=supplement_max_bytes,
+                            traffic=self._traffic,
+                            timeout=self._timeout,
+                            sleep=self._sleep,
+                            commit=False,
+                            embargo_days=effective_embargo,
+                        )
                 daily_summary = daily_pass(
                     tables,
                     oa_client,
@@ -650,6 +683,7 @@ class StoreLifecycle:
                 daily=daily_summary,
                 priority_assets=priority_res,
                 compaction=compaction,
+                pmc=tuple(pmc_res),
             )
         except Exception as exc:
             err_status = StoreStatus(

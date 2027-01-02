@@ -16,7 +16,14 @@ from labpaper.acquire.http import (
     Traffic,
     Transport,
 )
-from labpaper.acquire.ladder import EMBARGO_DAYS, ERROR_TRIES, NOT_PAPERS, settle, standing
+from labpaper.acquire.ladder import (
+    EMBARGO_DAYS,
+    ERROR_TRIES,
+    NOT_PAPERS,
+    settle,
+    standing,
+    validate_embargo_days,
+)
 from labpaper.acquire.openalex import CONTENT, Account, OpenAlexClient
 from labpaper.curation.verify import VerificationResult, detect_magic, verify_asset
 from labpaper.errors import PdfDependencyError
@@ -77,12 +84,14 @@ def _eligible_openalex_without_date(
     row: Mapping[str, Any],
     pfiles: list[dict[str, Any]],
     pattempts: list[dict[str, Any]],
+    *,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> bool:
     if row.get("status") == "skipped" and row.get("reason") in NOT_PAPERS:
         return False
     if row.get("retracted"):
         return False
-    if row.get("status") == "waiting" and row.get("reason") == "pmc-embargo":
+    if embargo_days > 0 and row.get("status") == "waiting" and row.get("reason") == "pmc-embargo":
         return False
     if any(f.get("kind") in ("xml", "pdf") and f.get("path") for f in pfiles):
         return False
@@ -121,8 +130,7 @@ def build_daily_queue(
     list of str
         Ordered canonical paper keys ready for OpenAlex PDF retrieval.
     """
-    if isinstance(embargo_days, bool) or embargo_days < 0:
-        raise ValueError(f"embargo_days must be >= 0, got {embargo_days!r}")
+    days = validate_embargo_days(embargo_days)
     priority_keys = _active_priority_keys(tables)
 
     eligible: list[str] = []
@@ -135,11 +143,11 @@ def build_daily_queue(
                 pfiles,
                 pattempts,
                 today,
-                embargo_days=embargo_days,
+                embargo_days=days,
             )
             if next_tier == "openalex":
                 eligible.append(key)
-        elif _eligible_openalex_without_date(row, pfiles, pattempts):
+        elif _eligible_openalex_without_date(row, pfiles, pattempts, embargo_days=days):
             eligible.append(key)
 
     eligible.sort(

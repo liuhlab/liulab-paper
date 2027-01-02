@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from labpaper.keys import is_local_key, paper_key
-from labpaper.read.reader import Paper, PaperReader
+from labpaper.read.reader import Paper, PaperReader, matches_curation_filters
 
 #: Supported canonical citation export format identifiers.
 CITATION_FORMATS: tuple[str, ...] = ("bibtex", "ris", "csl-json")
@@ -258,19 +258,54 @@ def _bibtex_author(author: _ParsedAuthor) -> str:
     return f"{family}, {given}" if given else family
 
 
-def _bibtex_entry_type(fields: _ResolvedFields) -> str:
+_BIBTEX_TYPES: dict[str, str] = {
+    "chapter": "incollection",
+    "book": "book",
+    "conference": "inproceedings",
+    "manuscript": "unpublished",
+    "journal": "article",
+    "journal_no_venue": "misc",
+    "other": "misc",
+}
+_RIS_TYPES: dict[str, str] = {
+    "chapter": "CHAP",
+    "book": "BOOK",
+    "conference": "CONF",
+    "manuscript": "UNPB",
+    "journal": "JOUR",
+    "journal_no_venue": "GEN",
+    "other": "GEN",
+}
+_CSL_TYPES: dict[str, str] = {
+    "chapter": "chapter",
+    "book": "book",
+    "conference": "paper-conference",
+    "manuscript": "manuscript",
+    "journal": "article-journal",
+    "journal_no_venue": "article-journal",
+    "other": "article",
+}
+
+
+def _classify_work_kind(fields: _ResolvedFields) -> str:
     lower_types = {pt.lower() for pt in fields.publication_types}
     if lower_types & {"book-chapter", "book chapter", "chapter"}:
-        return "incollection"
+        return "chapter"
     if "book" in lower_types:
         return "book"
     if lower_types & {"conference-paper", "conference paper", "proceedings", "inproceedings"}:
-        return "inproceedings"
+        return "conference"
     if "preprint" in lower_types or (fields.is_local and not fields.journal):
-        return "unpublished"
+        return "manuscript"
     if fields.journal:
-        return "article"
-    return "misc"
+        return "journal"
+    if lower_types & {"journal article", "article", "review"}:
+        return "journal_no_venue"
+    return "other"
+
+
+def _bibtex_entry_type(fields: _ResolvedFields) -> str:
+    return _BIBTEX_TYPES[_classify_work_kind(fields)]
 
 
 def _index_to_alpha_suffix(index: int) -> str:
@@ -396,18 +431,7 @@ def export_bibtex(papers: Paper | Iterable[Paper]) -> str:
 
 
 def _ris_type(fields: _ResolvedFields) -> str:
-    lower_types = {pt.lower() for pt in fields.publication_types}
-    if lower_types & {"book-chapter", "book chapter", "chapter"}:
-        return "CHAP"
-    if "book" in lower_types:
-        return "BOOK"
-    if lower_types & {"conference-paper", "conference paper", "proceedings", "inproceedings"}:
-        return "CONF"
-    if "preprint" in lower_types or (fields.is_local and not fields.journal):
-        return "UNPB"
-    if fields.journal:
-        return "JOUR"
-    return "GEN"
+    return _RIS_TYPES[_classify_work_kind(fields)]
 
 
 def _ris_author(author: _ParsedAuthor) -> str:
@@ -474,18 +498,7 @@ def export_ris(papers: Paper | Iterable[Paper]) -> str:
 
 
 def _csl_type(fields: _ResolvedFields) -> str:
-    lower_types = {pt.lower() for pt in fields.publication_types}
-    if lower_types & {"book-chapter", "book chapter", "chapter"}:
-        return "chapter"
-    if "book" in lower_types:
-        return "book"
-    if lower_types & {"conference-paper", "conference paper", "proceedings", "inproceedings"}:
-        return "paper-conference"
-    if "preprint" in lower_types or (fields.is_local and not fields.journal):
-        return "manuscript"
-    if fields.journal or (lower_types & {"journal article", "article", "review"}):
-        return "article-journal"
-    return "article"
+    return _CSL_TYPES[_classify_work_kind(fields)]
 
 
 def _csl_author(author: _ParsedAuthor) -> dict[str, str]:
@@ -589,26 +602,6 @@ def normalize_format(fmt: str) -> str:
     return cleaned
 
 
-def _matches_filters(
-    paper: Paper,
-    *,
-    collection: str | None = None,
-    tag: str | None = None,
-    starred: bool | None = None,
-) -> bool:
-    if starred is not None and paper.starred is not starred:
-        return False
-    if collection is not None:
-        col_norm = collection.strip().lower()
-        if not col_norm or not any(c.lower() == col_norm for c in paper.collections):
-            return False
-    if tag is not None:
-        tag_norm = tag.strip().lower()
-        if not tag_norm or not any(t.lower() == tag_norm for t in paper.tags):
-            return False
-    return True
-
-
 def select_papers(
     reader: PaperReader,
     *,
@@ -633,7 +626,7 @@ def select_papers(
         if found is None or found.key in seen:
             continue
         seen.add(found.key)
-        if _matches_filters(found, collection=collection, tag=tag, starred=starred):
+        if matches_curation_filters(found, collection=collection, tag=tag, starred=starred):
             selected.append(found)
     return selected
 
@@ -691,7 +684,9 @@ def export_citations(
                 or any(alias in wanted for alias in p.other_dois)
             ]
         resolved = [
-            p for p in items if _matches_filters(p, collection=collection, tag=tag, starred=starred)
+            p
+            for p in items
+            if matches_curation_filters(p, collection=collection, tag=tag, starred=starred)
         ]
 
     if canonical_fmt == "bibtex":

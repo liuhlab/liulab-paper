@@ -26,6 +26,7 @@ from labpaper.store.release import (
     new_release_id,
     release_dir,
     resolve_paper_keys,
+    resolve_rekey_chain,
     stage_release,
     write_head,
 )
@@ -130,23 +131,12 @@ def export_subset(
     rekey_map = {str(r["old_key"]): str(r["new_key"]) for r in all_rekeys}
     selected = resolve_paper_keys(keys, all_papers)
 
-    def _rekey_final(old_key: str) -> str:
-        cur = old_key
-        visited = {cur}
-        while cur in rekey_map:
-            nxt = rekey_map[cur]
-            if nxt in visited:
-                break
-            visited.add(nxt)
-            cur = nxt
-        return cur
-
     sub_rekeys = [
         r
         for r in all_rekeys
         if str(r["old_key"]) in selected
         or str(r["new_key"]) in selected
-        or _rekey_final(str(r["old_key"])) in selected
+        or resolve_rekey_chain(rekey_map, str(r["old_key"])) in selected
     ]
 
     sub_papers = [r for r in all_papers if str(r["paper"]) in selected]

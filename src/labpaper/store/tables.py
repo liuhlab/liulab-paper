@@ -35,6 +35,7 @@ from labpaper.store.release import (
     build_doi_index,
     new_release_id,
     resolve_paper_key,
+    resolve_rekey_chain,
     stage_release,
     sync_priority_flags,
 )
@@ -671,16 +672,10 @@ class PaperTables:
         if normalized in self._papers:
             return normalized
         if normalized in self._rekeys:
-            cur = normalized
-            visited = {cur}
-            while cur in self._rekeys:
-                nxt = str(self._rekeys[cur]["new_key"])
-                if nxt in visited:
-                    break
-                visited.add(nxt)
-                cur = nxt
-            if cur in self._papers:
-                return cur
+            rekey_map = {old: str(row["new_key"]) for old, row in self._rekeys.items()}
+            target = resolve_rekey_chain(rekey_map, normalized)
+            if target is not None and target in self._papers:
+                return target
         if normalized.isdigit() or is_local_key(normalized):
             return None
         return resolve_paper_key(normalized, self._papers, build_doi_index(self._papers.values()))
