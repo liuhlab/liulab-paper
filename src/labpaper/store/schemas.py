@@ -61,6 +61,7 @@ CURATION_NOTE_KINDS: tuple[str, ...] = (
     "review_decision",
     "promotion",
     "needs_review",
+    "star",
 )
 
 _AUTHOR_STRUCT = pa.struct([("name", pa.string()), ("affiliations", pa.list_(pa.string()))])
@@ -349,6 +350,19 @@ CURATION_AUDIT = TableSpec(
     sort_by=("timestamp", "actor", "target_table", "target_key"),
 )
 
+PAPER_REKEYS = TableSpec(
+    name="paper_rekeys",
+    schema=pa.schema(
+        [
+            pa.field("old_key", pa.string(), nullable=False),
+            pa.field("new_key", pa.string(), nullable=False),
+            ("rekeyed_at", pa.string()),
+        ]
+    ),
+    sort_by=("old_key",),
+    key=("old_key",),
+)
+
 MANIFEST = TableSpec(
     name="manifest",
     schema=pa.schema(
@@ -393,9 +407,10 @@ RELEASE_DATA_TABLES: tuple[TableSpec, ...] = (
     CURATED_AUTHOR_LINKS,
     CURATION_NOTES,
     CURATION_AUDIT,
+    PAPER_REKEYS,
 )
 
-#: All 13 canonical release tables (data tables plus ``manifest``).
+#: All 14 canonical release tables (data tables plus ``manifest``).
 RELEASE_TABLES: tuple[TableSpec, ...] = (*RELEASE_DATA_TABLES, MANIFEST)
 
 #: Every Parquet table written in a local store release (release tables plus job-internal attempts).

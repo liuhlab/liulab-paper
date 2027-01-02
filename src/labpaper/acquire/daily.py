@@ -16,7 +16,14 @@ from labpaper.acquire.http import (
     Traffic,
     Transport,
 )
-from labpaper.acquire.ladder import ERROR_TRIES, NOT_PAPERS, settle, standing
+from labpaper.acquire.ladder import (
+    EMBARGO_DAYS,
+    ERROR_TRIES,
+    NOT_PAPERS,
+    settle,
+    standing,
+    validate_embargo_days,
+)
 from labpaper.acquire.openalex import CONTENT, Account, OpenAlexClient
 from labpaper.curation.verify import VerificationResult, detect_magic, verify_asset
 from labpaper.errors import PdfDependencyError
@@ -77,12 +84,14 @@ def _eligible_openalex_without_date(
     row: Mapping[str, Any],
     pfiles: list[dict[str, Any]],
     pattempts: list[dict[str, Any]],
+    *,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> bool:
     if row.get("status") == "skipped" and row.get("reason") in NOT_PAPERS:
         return False
     if row.get("retracted"):
         return False
-    if row.get("status") == "waiting" and row.get("reason") == "pmc-embargo":
+    if embargo_days > 0 and row.get("status") == "waiting" and row.get("reason") == "pmc-embargo":
         return False
     if any(f.get("kind") in ("xml", "pdf") and f.get("path") for f in pfiles):
         return False
@@ -98,6 +107,7 @@ def build_daily_queue(
     tables: PaperTables,
     *,
     today: dt.date | None = None,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> list[str]:
     """Build the single priority-ordered OpenAlex download queue.
 
@@ -112,12 +122,15 @@ def build_daily_queue(
     today : datetime.date, optional
         When supplied, evaluates exact ladder standing (including embargo cutoff) for each
         paper; when omitted, uses current eligibility and any already-settled embargo status.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
 
     Returns
     -------
     list of str
         Ordered canonical paper keys ready for OpenAlex PDF retrieval.
     """
+    days = validate_embargo_days(embargo_days)
     priority_keys = _active_priority_keys(tables)
 
     eligible: list[str] = []
@@ -125,10 +138,16 @@ def build_daily_queue(
         pfiles = tables.files_for(key)
         pattempts = tables.attempts_for(key)
         if today is not None:
-            _, _, next_tier = standing(row, pfiles, pattempts, today)
+            _, _, next_tier = standing(
+                row,
+                pfiles,
+                pattempts,
+                today,
+                embargo_days=days,
+            )
             if next_tier == "openalex":
                 eligible.append(key)
-        elif _eligible_openalex_without_date(row, pfiles, pattempts):
+        elif _eligible_openalex_without_date(row, pfiles, pattempts, embargo_days=days):
             eligible.append(key)
 
     eligible.sort(
@@ -181,7 +200,12 @@ def _pick_account(
     return None, start_idx
 
 
-def _host_queue(tables: PaperTables, today: dt.date) -> list[str]:
+def _host_queue(
+    tables: PaperTables,
+    today: dt.date,
+    *,
+    embargo_days: int = EMBARGO_DAYS,
+) -> list[str]:
     priority_keys = _active_priority_keys(tables)
 
     eligible: list[str] = []
@@ -191,6 +215,7 @@ def _host_queue(tables: PaperTables, today: dt.date) -> list[str]:
             tables.files_for(key),
             tables.attempts_for(key),
             today,
+            embargo_days=embargo_days,
         )
         if next_tier == "host":
             eligible.append(key)
@@ -210,6 +235,7 @@ def daily_pass(
     today: dt.date,
     *,
     quota_per_account: int = DEFAULT_QUOTA_PER_ACCOUNT,
+    embargo_days: int = EMBARGO_DAYS,
     sleep: Callable[[float], None] = time.sleep,
     traffic: Traffic | None = None,
     timeout: float = 30.0,
@@ -236,6 +262,8 @@ def daily_pass(
         UTC date for quota accounting and embargo checks.
     quota_per_account : int
         Maximum OpenAlex PDF attempts per account on ``today``.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
     sleep : callable
         Sleep function forwarded to the host :class:`PacedClient`.
     traffic : Traffic, optional
@@ -248,7 +276,7 @@ def daily_pass(
     DailySummary
         Fetch counts, failure counts, per-account spent quota, and remaining queue size.
     """
-    settle(tables, today)
+    settle(tables, today, embargo_days=embargo_days)
     spent = quota_spent_today(tables, today)
     accounts = openalex.accounts
     remaining = {acc.email: max(0, quota_per_account - spent.get(acc.email, 0)) for acc in accounts}
@@ -260,7 +288,7 @@ def daily_pass(
     blocked = 0
     failed = 0
 
-    queue = build_daily_queue(tables, today=today)
+    queue = build_daily_queue(tables, today=today, embargo_days=embargo_days)
     cursor = 0
     for key in queue:
         work_id = tables.papers[key].get("openalex")
@@ -378,7 +406,7 @@ def daily_pass(
         if _pick_account(accounts, remaining, rate_limited, cursor)[0] is None:
             break
 
-    settle(tables, today)
+    settle(tables, today, embargo_days=embargo_days)
 
     host_client = PacedClient(
         transport,
@@ -389,7 +417,7 @@ def daily_pass(
         sleep=sleep,
     )
 
-    for key in _host_queue(tables, today):
+    for key in _host_queue(tables, today, embargo_days=embargo_days):
         urls = [str(u) for u in (tables.papers[key].get("host_pdf_urls") or ()) if u]
         if not urls:
             continue
@@ -464,7 +492,7 @@ def daily_pass(
             else:
                 failed += 1
 
-    settle(tables, today)
+    settle(tables, today, embargo_days=embargo_days)
     return DailySummary(
         date=today,
         openalex_fetched=oa_fetched,
@@ -473,5 +501,5 @@ def daily_pass(
         blocked=blocked,
         failed=failed,
         quota_spent=dict(sorted(spent.items())),
-        queue_remaining=len(build_daily_queue(tables, today=today)),
+        queue_remaining=len(build_daily_queue(tables, today=today, embargo_days=embargo_days)),
     )

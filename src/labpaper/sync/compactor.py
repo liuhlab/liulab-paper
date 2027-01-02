@@ -32,6 +32,7 @@ from labpaper.store.schemas import (
     MANIFEST,
     PAPER_ITEM_FILES,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     RELEASE_DATA_TABLES,
@@ -131,6 +132,11 @@ def _coerce_row(spec: TableSpec, raw_row: Mapping[str, Any]) -> dict[str, Any]:
     row = dict(raw_row)
     if "paper" in spec.schema.names and row.get("paper") is not None:
         row["paper"] = paper_key(str(row["paper"]))
+    if spec.name == PAPER_REKEYS.name:
+        if row.get("old_key") is not None:
+            row["old_key"] = paper_key(str(row["old_key"]))
+        if row.get("new_key") is not None:
+            row["new_key"] = paper_key(str(row["new_key"]))
     for field in spec.schema:
         val = row.get(field.name)
         if val is None:
@@ -191,7 +197,7 @@ def _existing_row_rank(
 
 
 def _existing_row_ts(row: Mapping[str, Any]) -> dt.datetime:
-    for col in ("updated_at", "added_at", "timestamp"):
+    for col in ("updated_at", "added_at", "timestamp", "rekeyed_at"):
         val = row.get(col)
         if isinstance(val, str) and val:
             try:

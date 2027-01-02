@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         approve_author,
         propose_author,
     )
+    from labpaper.curation.curation import STAR_NOTE_ID, curate_star, star_paper
     from labpaper.curation.upload import UploadResult, ingest_upload
     from labpaper.curation.verify import VerificationResult, verify_asset
     from labpaper.errors import (
@@ -46,6 +47,14 @@ if TYPE_CHECKING:
         stored_name,
     )
     from labpaper.links import AccessionLinkFeed, FakeLinkFeed, FileLinkFeed, LinkFeed
+    from labpaper.read.export import (
+        CITATION_FORMATS,
+        export_bibtex,
+        export_citations,
+        export_csl_json,
+        export_ris,
+        to_csl_json,
+    )
     from labpaper.read.reader import (
         AuthorEntry,
         Paper,
@@ -76,7 +85,7 @@ if TYPE_CHECKING:
         RcloneRunner,
         SubprocessRclone,
     )
-    from labpaper.sync.lims import LimsClient
+    from labpaper.sync.lims import LimsClient, LocalMirrorSink, MirrorResult, PaperMirrorSink
     from labpaper.sync.migrate import MigrationReport, migrate_gcs, migrate_local
     from labpaper.sync.status import StoreStatus, maybe_alert_feishu, read_status, write_status
 
@@ -87,6 +96,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AccessionLinkFeed": ("labpaper.links", "AccessionLinkFeed"),
     "AuthorDossier": ("labpaper.authors.guard", "AuthorDossier"),
     "AuthorEntry": ("labpaper.read.reader", "AuthorEntry"),
+    "CITATION_FORMATS": ("labpaper.read.export", "CITATION_FORMATS"),
     "CompactionResult": ("labpaper.sync.compactor", "CompactionResult"),
     "DeleteGuardError": ("labpaper.errors", "DeleteGuardError"),
     "FakeLinkFeed": ("labpaper.links", "FakeLinkFeed"),
@@ -99,10 +109,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "LabPaperError": ("labpaper.errors", "LabPaperError"),
     "LimsClient": ("labpaper.sync.lims", "LimsClient"),
     "LinkFeed": ("labpaper.links", "LinkFeed"),
+    "LocalMirrorSink": ("labpaper.sync.lims", "LocalMirrorSink"),
     "LockError": ("labpaper.errors", "LockError"),
     "LockTimeoutError": ("labpaper.errors", "LockTimeoutError"),
     "MigrationError": ("labpaper.errors", "MigrationError"),
     "MigrationReport": ("labpaper.sync.migrate", "MigrationReport"),
+    "MirrorResult": ("labpaper.sync.lims", "MirrorResult"),
     "NotAStoreError": ("labpaper.errors", "NotAStoreError"),
     "NotModifiedError": ("labpaper.errors", "NotModifiedError"),
     "Owner": ("labpaper.store.lock", "Owner"),
@@ -110,6 +122,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PaperFile": ("labpaper.read.reader", "PaperFile"),
     "PaperInfo": ("labpaper.read.reader", "PaperInfo"),
     "PaperItem": ("labpaper.read.reader", "PaperItem"),
+    "PaperMirrorSink": ("labpaper.sync.lims", "PaperMirrorSink"),
     "PaperReader": ("labpaper.read.reader", "PaperReader"),
     "PaperTables": ("labpaper.store.tables", "PaperTables"),
     "PdfDependencyError": ("labpaper.errors", "PdfDependencyError"),
@@ -117,6 +130,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "RcloneError": ("labpaper.errors", "RcloneError"),
     "RcloneRunner": ("labpaper.sync.gcs", "RcloneRunner"),
     "ReleaseHead": ("labpaper.store.release", "ReleaseHead"),
+    "STAR_NOTE_ID": ("labpaper.curation.curation", "STAR_NOTE_ID"),
     "StoreCorruptError": ("labpaper.errors", "StoreCorruptError"),
     "StoreLifecycle": ("labpaper.acquire.lifecycle", "StoreLifecycle"),
     "StoreLock": ("labpaper.store.lock", "StoreLock"),
@@ -134,8 +148,13 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "build_catalog": ("labpaper.store.catalog", "build_catalog"),
     "build_tiny_store": ("labpaper.store.tiny", "build_tiny_store"),
     "compact": ("labpaper.sync.compactor", "compact"),
+    "curate_star": ("labpaper.curation.curation", "curate_star"),
     "current_head": ("labpaper.store.release", "current_head"),
     "current_release_id": ("labpaper.store.release", "current_release_id"),
+    "export_bibtex": ("labpaper.read.export", "export_bibtex"),
+    "export_citations": ("labpaper.read.export", "export_citations"),
+    "export_csl_json": ("labpaper.read.export", "export_csl_json"),
+    "export_ris": ("labpaper.read.export", "export_ris"),
     "export_subset": ("labpaper.read.subset", "export_subset"),
     "extract_sections": ("labpaper.read.text", "extract_sections"),
     "filtered_read": ("labpaper.store.release", "filtered_read"),
@@ -160,13 +179,17 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "read_status": ("labpaper.sync.status", "read_status"),
     "resolve_root": ("labpaper.store.layout", "resolve_root"),
     "safe_name": ("labpaper.keys", "safe_name"),
+    "star_paper": ("labpaper.curation.curation", "star_paper"),
     "store_lock": ("labpaper.store.lock", "store_lock"),
     "stored_name": ("labpaper.keys", "stored_name"),
+    "to_csl_json": ("labpaper.read.export", "to_csl_json"),
     "verify_asset": ("labpaper.curation.verify", "verify_asset"),
     "write_status": ("labpaper.sync.status", "write_status"),
 }
 
 __all__ = [
+    "CITATION_FORMATS",
+    "STAR_NOTE_ID",
     "AccessionLinkFeed",
     "AuthorDossier",
     "AuthorEntry",
@@ -182,10 +205,12 @@ __all__ = [
     "LabPaperError",
     "LimsClient",
     "LinkFeed",
+    "LocalMirrorSink",
     "LockError",
     "LockTimeoutError",
     "MigrationError",
     "MigrationReport",
+    "MirrorResult",
     "NotAStoreError",
     "NotModifiedError",
     "Owner",
@@ -193,6 +218,7 @@ __all__ = [
     "PaperFile",
     "PaperInfo",
     "PaperItem",
+    "PaperMirrorSink",
     "PaperReader",
     "PaperTables",
     "PdfDependencyError",
@@ -218,8 +244,13 @@ __all__ = [
     "build_catalog",
     "build_tiny_store",
     "compact",
+    "curate_star",
     "current_head",
     "current_release_id",
+    "export_bibtex",
+    "export_citations",
+    "export_csl_json",
+    "export_ris",
     "export_subset",
     "extract_sections",
     "filtered_read",
@@ -244,8 +275,10 @@ __all__ = [
     "read_status",
     "resolve_root",
     "safe_name",
+    "star_paper",
     "store_lock",
     "stored_name",
+    "to_csl_json",
     "verify_asset",
     "write_status",
 ]

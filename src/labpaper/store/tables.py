@@ -35,6 +35,7 @@ from labpaper.store.release import (
     build_doi_index,
     new_release_id,
     resolve_paper_key,
+    resolve_rekey_chain,
     stage_release,
     sync_priority_flags,
 )
@@ -66,6 +67,7 @@ from labpaper.store.schemas import (
     PAPER_INFO,
     PAPER_ITEM_FILES,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     TableSpec,
@@ -311,6 +313,9 @@ class PaperTables:
             _note_key(r): r for r in _load(CURATION_NOTES)
         }
         self._curation_audit: list[dict[str, Any]] = _load(CURATION_AUDIT)
+        self._rekeys: dict[str, dict[str, Any]] = {
+            str(r["old_key"]): r for r in _load(PAPER_REKEYS)
+        }
         self._attempts: list[dict[str, Any]] = _load(ATTEMPTS)
 
         self._files_by_paper: dict[str, dict[tuple[str, str], dict[str, Any]]] = {}
@@ -401,6 +406,11 @@ class PaperTables:
     def curation_audit(self) -> Sequence[dict[str, Any]]:
         """All ``curation_audit`` rows."""
         return self._curation_audit
+
+    @property
+    def rekeys(self) -> Mapping[str, dict[str, Any]]:
+        """``paper_rekeys`` rows keyed by ``old_key``."""
+        return self._rekeys
 
     @property
     def attempts(self) -> Sequence[dict[str, Any]]:
@@ -507,6 +517,20 @@ class PaperTables:
         if not full.get("timestamp"):
             full["timestamp"] = utc_stamp()
         self._curation_audit.append(full)
+
+    def put_rekey(self, row: Mapping[str, Any]) -> None:
+        """Insert or replace a ``paper_rekeys`` transition row."""
+        full = whole_row(
+            PAPER_REKEYS,
+            {
+                **row,
+                "old_key": paper_key(str(row["old_key"])),
+                "new_key": paper_key(str(row["new_key"])),
+            },
+        )
+        if not full.get("rekeyed_at"):
+            full["rekeyed_at"] = utc_stamp()
+        self._rekeys[str(full["old_key"])] = full
 
     def drop_papers(self, keys: Collection[str]) -> None:
         """Remove papers that have no rows in ``files`` from paper-scoped tables."""
@@ -643,10 +667,15 @@ class PaperTables:
         self._attempts_by_paper.setdefault(str(full["paper"]), []).append(full)
 
     def resolve_key(self, text: str) -> str | None:
-        """Resolve a PMID, DOI, DOI alias (``other_dois``), or ``local:`` key to its canonical key."""
+        """Resolve a PMID, DOI, alias DOI, rekeyed key, or ``local:`` key to its canonical key."""
         normalized = paper_key(text)
         if normalized in self._papers:
             return normalized
+        if normalized in self._rekeys:
+            rekey_map = {old: str(row["new_key"]) for old, row in self._rekeys.items()}
+            target = resolve_rekey_chain(rekey_map, normalized)
+            if target is not None and target in self._papers:
+                return target
         if normalized.isdigit() or is_local_key(normalized):
             return None
         return resolve_paper_key(normalized, self._papers, build_doi_index(self._papers.values()))
@@ -755,6 +784,7 @@ class PaperTables:
                 renamed_files[(str(row["kind"]), orig_name)] = name
 
         self._rekey_secondary_tables(src_key, dst_key, renamed_files)
+        self.put_rekey({"old_key": src_key, "new_key": dst_key, "rekeyed_at": utc_stamp()})
         return dst_key
 
     def _rekey_secondary_tables(
@@ -870,6 +900,7 @@ class PaperTables:
             CURATED_AUTHOR_LINKS.name: self._curated_author_links.values(),
             CURATION_NOTES.name: self._curation_notes.values(),
             CURATION_AUDIT.name: self._curation_audit,
+            PAPER_REKEYS.name: self._rekeys.values(),
             ATTEMPTS.name: self._attempts,
         }
 

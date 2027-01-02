@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from labpaper.acquire.http import RateLimiter, Traffic, Transport
-from labpaper.acquire.ladder import settle
+from labpaper.acquire.ladder import EMBARGO_DAYS, settle
 from labpaper.acquire.openalex import OpenAlexClient, OpenAlexWork
 from labpaper.acquire.publishers import (
     RouteResult,
@@ -227,6 +227,7 @@ def enrich_metadata(
     openalex: OpenAlexClient | None = None,
     paper_keys: Iterable[str] | None = None,
     force: bool = False,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> EnrichResult:
     """Resolve unenriched papers via PubMed and OpenAlex, ingest Tier-1 authors, and rekey forward.
 
@@ -248,6 +249,8 @@ def enrich_metadata(
         Optional subset of paper keys to enrich; defaults to all unenriched papers.
     force : bool
         When True, re-enriches eligible papers even if ``looked_up`` is already set.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
 
     Returns
     -------
@@ -424,7 +427,7 @@ def enrich_metadata(
             row["looked_up"] = today
             tables.put_paper(row)
 
-    settle(tables, today)
+    settle(tables, today, embargo_days=embargo_days)
     return EnrichResult(
         processed=len(working),
         pubmed_enriched=len(pubmed_articles),

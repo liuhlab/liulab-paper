@@ -78,6 +78,7 @@ nodejs = ">=22"
 [tool.pixi.feature.test.dependencies]
 pytest = "*"
 pytest-timeout = "*"
+pytest-xdist = "*"
 
 # Optional PDF/raster extra: kept out of `[project.dependencies]` so lean consumers (LIMS,
 # `liulab-runtime` align-rna) never pull `pymupdf`/`libdeflate`, while local `default` tests it.
@@ -107,7 +108,7 @@ lint = "ruff check ."
 fmt = "ruff format ."
 fmt-check = "ruff format --check ."
 typecheck = "pyright"
-test = "pytest"
+test = "pytest -n auto --maxprocesses=4"
 test-slow = "pytest -m slow"
 build = "python -m build"
 # vale lints the files git lists and never walks the tree: check.sh runs steps concurrently, and

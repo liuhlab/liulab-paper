@@ -77,11 +77,20 @@ def _manual_reason(outcomes_by_tier: Mapping[str, list[str]]) -> str:
     return "no-route"
 
 
+def validate_embargo_days(embargo_days: int) -> int:
+    """Validate that ``embargo_days`` is a non-negative integer (rejecting booleans)."""
+    if isinstance(embargo_days, bool) or embargo_days < 0:
+        raise ValueError(f"embargo_days must be >= 0, got {embargo_days!r}")
+    return embargo_days
+
+
 def standing(
     paper_row: Mapping[str, Any],
     files_for_paper: Iterable[Mapping[str, Any]],
     attempts_for_paper: Iterable[Mapping[str, Any]],
     today: dt.date,
+    *,
+    embargo_days: int = EMBARGO_DAYS,
 ) -> tuple[str, str | None, str | None]:
     """Compute ``(status, reason, next_tier)`` for one paper from its metadata, files, and attempts.
 
@@ -95,6 +104,8 @@ def standing(
         Rows from ``attempts`` belonging to this paper.
     today : datetime.date
         UTC reference date used for PMC embargo evaluation.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
 
     Returns
     -------
@@ -102,6 +113,8 @@ def standing(
         ``(status, reason, next_tier)`` where ``status`` is one of ``fetched``, ``waiting``,
         ``manual``, or ``skipped``.
     """
+    days = validate_embargo_days(embargo_days)
+
     if paper_row.get("status") == "skipped" and paper_row.get("reason") in NOT_PAPERS:
         return ("skipped", str(paper_row["reason"]), None)
 
@@ -118,10 +131,11 @@ def standing(
         "paperpile",
     )
 
-    published = paper_row.get("published")
-    embargo_cutoff = today - dt.timedelta(days=EMBARGO_DAYS)
-    if isinstance(published, dt.date) and published > embargo_cutoff:
-        return ("waiting", "pmc-embargo", nearest if nearest in FREE else None)
+    if days > 0:
+        published = paper_row.get("published")
+        embargo_cutoff = today - dt.timedelta(days=days)
+        if isinstance(published, dt.date) and published > embargo_cutoff:
+            return ("waiting", "pmc-embargo", nearest if nearest in FREE else None)
 
     if nearest in _WAITING_REASONS:
         return ("waiting", _WAITING_REASONS[nearest], nearest)
@@ -173,7 +187,12 @@ def _held_tier(files_for_paper: list[dict[str, Any]], kind: str) -> str | None:
     return str(tier) if tier is not None else None
 
 
-def settle(tables: PaperTables, today: dt.date) -> None:
+def settle(
+    tables: PaperTables,
+    today: dt.date,
+    *,
+    embargo_days: int = EMBARGO_DAYS,
+) -> None:
     """Recompute ``status``, ``reason``, ``xml_tier``, ``pdf_tier``, and ``priority`` on all papers.
 
     Parameters
@@ -182,13 +201,16 @@ def settle(tables: PaperTables, today: dt.date) -> None:
         Loaded mutable store tables updated in place.
     today : datetime.date
         UTC reference date for embargo calculations.
+    embargo_days : int
+        Publication embargo window in days; ``0`` disables the embargo wait.
     """
+    days = validate_embargo_days(embargo_days)
     sync_priority_flags(tables.papers.values(), tables.sources)
 
     for key, paper_row in tables.papers.items():
         pfiles = tables.files_for(key)
         pattempts = tables.attempts_for(key)
-        status, reason, _ = standing(paper_row, pfiles, pattempts, today)
+        status, reason, _ = standing(paper_row, pfiles, pattempts, today, embargo_days=days)
         paper_row["status"] = status
         paper_row["reason"] = reason
         paper_row["xml_tier"] = _held_tier(pfiles, "xml")

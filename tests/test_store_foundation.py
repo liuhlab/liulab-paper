@@ -237,7 +237,7 @@ def test_release_staging_and_opt_in_build_catalog_default_false(tmp_path: Path) 
     assert head1.catalog is None
     assert not (release_dir(root, rel1) / CATALOG_FILENAME).exists()
     manifest_rows = verify_release_manifest(release_dir(root, rel1))
-    assert len(manifest_rows) == 12
+    assert len(manifest_rows) == 13
 
     # Opt-in build_catalog=True builds catalog.sqlite without attempts or curation_audit.
     rel2 = tables.save(today, release_id="rel-with-cat", build_catalog=True)

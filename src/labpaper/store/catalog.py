@@ -25,6 +25,7 @@ from labpaper.store.schemas import (
     PAPER_INFO,
     PAPER_ITEM_FILES,
     PAPER_ITEMS,
+    PAPER_REKEYS,
     PAPER_SOURCES,
     PAPERS,
     TableSpec,
@@ -35,7 +36,7 @@ CATALOG_FILENAME = "catalog.sqlite"
 
 _CATALOG_BATCH_SIZE = 10_000
 
-#: Canonical tables mirrored into ``catalog.sqlite`` (11 of the 12 release data tables).
+#: Canonical tables mirrored into ``catalog.sqlite`` (12 of the 13 release data tables).
 #: Both job-internal ``attempts`` and append-only operational ``curation_audit`` stay
 #: Parquet-only out of ``catalog.sqlite`` by design (ADR-0002).
 CATALOG_TABLES: tuple[TableSpec, ...] = (
@@ -50,6 +51,7 @@ CATALOG_TABLES: tuple[TableSpec, ...] = (
     CURATED_AUTHORS,
     CURATED_AUTHOR_LINKS,
     CURATION_NOTES,
+    PAPER_REKEYS,
 )
 
 _INDEX_DDL: tuple[str, ...] = (
@@ -59,6 +61,8 @@ _INDEX_DDL: tuple[str, ...] = (
     "CREATE INDEX idx_papers_doi ON papers(doi)",
     "CREATE INDEX idx_paper_authors_paper ON paper_authors(paper)",
     "CREATE INDEX idx_curation_notes_paper ON curation_notes(paper)",
+    "CREATE INDEX idx_curation_notes_kind_deleted ON curation_notes(kind, deleted, paper)",
+    "CREATE INDEX idx_paper_rekeys_new_key ON paper_rekeys(new_key)",
 )
 
 

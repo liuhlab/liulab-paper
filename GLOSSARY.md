@@ -48,13 +48,35 @@ The single canonical writer that reads completed inbox batches, resolves updates
 precedence, produces the next immutable release snapshot, and advances the active release
 pointer atomically.
 
+### Bulk store
+
+A high-volume paper store populated from automated GEO and SRA study links for large-scale
+computational analysis. It keeps the default 365-day publication embargo so recent papers wait
+for free PubMed Central open-access release before spending paid quota, and it applies standard
+supplement size caps.
+
+### Curated store
+
+A lab-maintained paper store holding papers added manually, promoted from bulk records, or
+discovered through followed Tier-2 authors. It runs with a zero-day publication embargo so
+recent papers try automated routes immediately and settle unavailable works to manual upload
+without a one-year wait.
+
 ### Priority paper
 
 A paper that receives deep figure and supplement curation, higher non-video supplement size
 limits, and front-of-queue metadata processing. A paper is priority when it has at least one
 active non-GEO source: a followed Tier-2 author, a manual lab addition, or an explicit
-promotion from a bulk GEO link. Demoting a paper stops future priority work without deleting
-files already held.
+promotion from a bulk GEO link. Papers in a Curated store are priority by default, while a Bulk
+store promotes individual papers on demand. Demoting a paper stops future priority work without
+deleting files already held.
+
+### Starred paper
+
+A paper marked as a lab-wide highlight for shared reading lists and quick lookup across lab
+tools. Starring is a shared curation state separate from priority status: starring does not
+change download rules, and unstarring leaves stored files and provenance untouched. Automated
+syncs cannot clear a human star mark.
 
 ### Tier-1 author
 
@@ -126,8 +148,9 @@ store replays valid journal entries and folds them into the next atomic save.
 
 The ordered sequence of retrieval routes used to obtain a paper's full text, preferring free
 open archives before paid quotas or manual fallback. Automated tiers run from PubMed Central
-open-access S3, to OpenAlex, to direct host links, to manual retrieval, while holding paid
-and manual tiers during a 365-day publication embargo window so free routes try first.
+open-access S3, to OpenAlex, to direct host links, to manual retrieval. A Bulk store holds paid
+and manual tiers during a 365-day publication embargo so free routes try first. A Curated store
+sets the embargo to zero days so recent papers traverse all tiers on the first pass.
 
 ### Split-plane sync
 

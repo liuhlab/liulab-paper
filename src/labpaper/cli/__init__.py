@@ -28,7 +28,7 @@ from labpaper.cli.common import (
     use_cli_factories,
 )
 from labpaper.cli.curate import curate_app
-from labpaper.cli.read import subset
+from labpaper.cli.read import export, subset
 from labpaper.cli.schedule import run_daily, run_weekly, sync_links, sync_pmc
 from labpaper.cli.sync import (
     apply_cmd,
@@ -60,6 +60,7 @@ def version() -> None:
 
 app.add_typer(authors_app, name="authors")
 app.add_typer(curate_app, name="curate")
+app.command("export")(export)
 app.command("subset")(subset)
 app.command("status")(status)
 app.command("compact")(compact)
@@ -88,6 +89,7 @@ __all__ = [
     "authors_app",
     "compact",
     "curate_app",
+    "export",
     "ingest_upload_cmd",
     "main",
     "make_gcs_backend",
