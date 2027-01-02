@@ -11,6 +11,7 @@ import typer
 
 from labpaper.acquire.daily import DEFAULT_QUOTA_PER_ACCOUNT
 from labpaper.acquire.http import GaveUp
+from labpaper.acquire.ladder import EMBARGO_DAYS
 from labpaper.acquire.lifecycle import StoreLifecycle
 from labpaper.cli import common
 from labpaper.cli.common import (
@@ -51,6 +52,14 @@ def run_daily(
             "--lookback-days", help="Lookback days for Tier-2 author publication polling."
         ),
     ] = 60,
+    embargo_days: Annotated[
+        int,
+        typer.Option(
+            "--embargo-days",
+            envvar="LABPAPER_EMBARGO_DAYS",
+            help="Publication embargo window in days (365 for Bulk stores, 0 for Curated stores).",
+        ),
+    ] = EMBARGO_DAYS,
     feishu_webhook: Annotated[
         str | None,
         typer.Option(
@@ -89,7 +98,12 @@ def run_daily(
         store_root = resolve_root(root)
         with (
             common.open_http_transport() as transport,
-            StoreLifecycle(store_root, transport=transport, sleep=common.cli_sleep()) as lifecycle,
+            StoreLifecycle(
+                store_root,
+                transport=transport,
+                sleep=common.cli_sleep(),
+                embargo_days=embargo_days,
+            ) as lifecycle,
         ):
             res = lifecycle.run_daily_pipeline(
                 enrich=not no_enrich,
@@ -296,6 +310,14 @@ def sync_pmc(
         Path | None,
         typer.Option("--keys", help="Optional newline-delimited file of paper keys to sync."),
     ] = None,
+    embargo_days: Annotated[
+        int,
+        typer.Option(
+            "--embargo-days",
+            envvar="LABPAPER_EMBARGO_DAYS",
+            help="Publication embargo window in days (365 for Bulk stores, 0 for Curated stores).",
+        ),
+    ] = EMBARGO_DAYS,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print result summary as canonical JSON."),
@@ -307,7 +329,12 @@ def sync_pmc(
         store_root = resolve_root(root)
         with (
             common.open_http_transport() as transport,
-            StoreLifecycle(store_root, transport=transport, sleep=common.cli_sleep()) as lifecycle,
+            StoreLifecycle(
+                store_root,
+                transport=transport,
+                sleep=common.cli_sleep(),
+                embargo_days=embargo_days,
+            ) as lifecycle,
         ):
             results, release_id = lifecycle.run_pmc_sync(paper_keys=selected)
     except (LabPaperError, GaveUp, FileNotFoundError, ValueError, OSError) as exc:
@@ -370,6 +397,14 @@ def sync_links(
             "--format", help="Explicit input format: jsonl or tsv (auto-detected if omitted)."
         ),
     ] = None,
+    embargo_days: Annotated[
+        int,
+        typer.Option(
+            "--embargo-days",
+            envvar="LABPAPER_EMBARGO_DAYS",
+            help="Publication embargo window in days (365 for Bulk stores, 0 for Curated stores).",
+        ),
+    ] = EMBARGO_DAYS,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print result summary as canonical JSON."),
@@ -379,7 +414,7 @@ def sync_links(
     try:
         store_root = resolve_root(root)
         feed = FileLinkFeed(input_path, version=version, fmt=fmt)
-        with StoreLifecycle(store_root) as lifecycle:
+        with StoreLifecycle(store_root, embargo_days=embargo_days) as lifecycle:
             result = lifecycle.sync_links(feed)
     except (LabPaperError, FileNotFoundError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
