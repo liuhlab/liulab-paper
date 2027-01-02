@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from labpaper._gcs import (
+from labpaper.sync.gcs import (
     ALLOWED_RCLONE_VERBS,
     GcsObject,
     NotModifiedError,
@@ -27,11 +27,12 @@ class _StoredBlob:
 
 
 class FakeGcsBackend:
-    """In-memory fake implementing :class:`labpaper._gcs.GcsBackend` with CAS preconditions.
+    """In-memory fake implementing :class:`labpaper.sync.gcs.GcsBackend` with CAS preconditions.
 
     Supports ``ifGenerationMatch`` (HTTP 412 :class:`PreconditionFailedError`),
-    ``ifGenerationNotMatch`` (HTTP 304 :class:`NotModifiedError`), prefix listing,
-    V4 signed URL generation, operation logging, and optional pre-put fault hooks.
+    ``ifGenerationNotMatch`` (HTTP 304 :class:`NotModifiedError`), streaming file transfers
+    (``download_file`` and ``upload_file``), prefix listing, V4 signed URL generation,
+    operation logging, and optional pre-put fault hooks.
     """
 
     def __init__(
@@ -85,6 +86,41 @@ class FakeGcsBackend:
         gen = self._next_gen
         self._next_gen += 1
         self._blobs[key] = _StoredBlob(data=bytes(data), generation=gen, content_type=content_type)
+        return gen
+
+    def download_file(self, name: str, dest: Path) -> int:
+        key = self._norm(name)
+        self.ops.append(("download_file", key, {}))
+        blob = self._blobs.get(key)
+        if blob is None:
+            raise FileNotFoundError(f"gs://{self.bucket}/{key} not found")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob.data)
+        return blob.generation
+
+    def upload_file(
+        self,
+        name: str,
+        src: Path,
+        *,
+        content_type: str = "application/octet-stream",
+        if_generation_match: int | None = None,
+    ) -> int:
+        key = self._norm(name)
+        if self.before_put is not None:
+            self.before_put(key, self)
+        self.ops.append(("upload_file", key, {"if_generation_match": if_generation_match}))
+        existing = self._blobs.get(key)
+        current_gen = 0 if existing is None else existing.generation
+        if if_generation_match is not None and current_gen != if_generation_match:
+            raise PreconditionFailedError(
+                f"precondition failed on {key}: expected gen {if_generation_match}, got {current_gen}"
+            )
+        gen = self._next_gen
+        self._next_gen += 1
+        self._blobs[key] = _StoredBlob(
+            data=Path(src).read_bytes(), generation=gen, content_type=content_type
+        )
         return gen
 
     def head(self, name: str) -> GcsObject | None:
@@ -154,7 +190,7 @@ class FakeRcloneRunner:
     """Fake ``rclone`` runner transferring between local directories and a :class:`FakeGcsBackend`.
 
     Enforces the same verb allowlist and ``--files-from-raw`` / ``--no-traverse`` guardrails
-    as :class:`labpaper._gcs.SubprocessRclone`.
+    as :class:`labpaper.sync.gcs.SubprocessRclone`.
     """
 
     def __init__(self, backend: FakeGcsBackend, *, remote_prefix: str = "gcs:test-bucket") -> None:
