@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -11,7 +12,7 @@ import typer
 from labpaper.acquire.http import RateLimiter
 from labpaper.acquire.openalex import load_accounts
 from labpaper.authors.guard import dump_dossier, load_dossier
-from labpaper.authors.onboard import approve_author, propose_author
+from labpaper.authors.onboard import approve_author, propose_author, retire_curated_author
 from labpaper.cli import common
 from labpaper.cli.common import (
     GcsCredentialsOpt,
@@ -19,7 +20,9 @@ from labpaper.cli.common import (
     GcsProjectOpt,
     OptionalGcsBucketOpt,
 )
+from labpaper.curation.curation import new_curation_batch_id
 from labpaper.errors import LabPaperError
+from labpaper.store.layout import resolve_root
 from labpaper.store.lock import store_lock
 from labpaper.store.tables import PaperTables
 
@@ -133,8 +136,98 @@ def approve_author_cmd(
     typer.echo(str(batch_dir) if batch_dir is not None else dossier.author_id)
 
 
+@authors_app.command("retire")
+@authors_app.command("retire-author", hidden=True)
+def retire_author_cmd(
+    author_id: Annotated[str, typer.Argument(help="Tier-2 curated author_id to retire.")],
+    note: Annotated[
+        str | None,
+        typer.Option("--note", help="Optional retirement reason recorded on items and audit."),
+    ] = None,
+    root: Annotated[
+        Path | None, typer.Option("--root", help="Optional local paper store root to update.")
+    ] = None,
+    inbox_root: Annotated[
+        Path | None,
+        typer.Option("--inbox-root", help="Optional root directory for emitting an inbox batch."),
+    ] = None,
+    bucket: OptionalGcsBucketOpt = None,
+    prefix: GcsPrefixOpt = "",
+    credentials: GcsCredentialsOpt = None,
+    project: GcsProjectOpt = None,
+    site: Annotated[
+        str, typer.Option("--site", help="Producer site name for inbox batches.")
+    ] = "lims",
+    batch_id: Annotated[
+        str | None, typer.Option("--batch-id", help="Optional explicit inbox batch ID.")
+    ] = None,
+    actor: Annotated[str, typer.Option("--actor", help="Curator identifier.")] = "curator",
+) -> None:
+    """Non-destructively retire a Tier-2 curated author and demote sole-source papers."""
+    try:
+        clean_actor = actor.strip()
+        if not clean_actor:
+            raise ValueError("actor cannot be empty")
+        gcs_backend = (
+            common.make_gcs_backend(bucket, prefix=prefix, credentials=credentials, project=project)
+            if bucket is not None
+            else None
+        )
+        emit_batch = inbox_root is not None or gcs_backend is not None
+        resolved_batch_id = batch_id or (new_curation_batch_id("retire") if emit_batch else None)
+        store_root = root if root is not None else (None if emit_batch else resolve_root(None))
+
+        if store_root is not None:
+            today = dt.datetime.now(dt.UTC).date()
+            with store_lock(store_root, "retire-author"):
+                tables = PaperTables.load(store_root, today)
+                closed_lost = retire_curated_author(
+                    tables,
+                    author_id,
+                    actor=clean_actor,
+                    note=note,
+                    inbox_root=inbox_root,
+                    gcs_backend=gcs_backend,
+                    site=site,
+                    batch_id=resolved_batch_id,
+                )
+                tables.save(today)
+        else:
+            closed_lost = retire_curated_author(
+                None,
+                author_id,
+                actor=clean_actor,
+                note=note,
+                inbox_root=inbox_root,
+                gcs_backend=gcs_backend,
+                site=site,
+                batch_id=resolved_batch_id,
+            )
+
+        batch_dir: Path | None = None
+        if inbox_root is not None and resolved_batch_id is not None:
+            base = inbox_root if inbox_root.name == "inbox" else inbox_root / "inbox"
+            batch_dir = base / site / resolved_batch_id
+    except (LabPaperError, KeyError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        json.dumps(
+            {
+                "author_id": author_id,
+                "batch_dir": str(batch_dir) if batch_dir is not None else None,
+                "batch_id": resolved_batch_id,
+                "closed_lost_items": closed_lost,
+            },
+            sort_keys=True,
+        )
+    )
+
+
 __all__ = [
     "approve_author_cmd",
     "authors_app",
     "propose_author_cmd",
+    "retire_author_cmd",
 ]

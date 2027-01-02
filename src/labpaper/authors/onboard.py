@@ -30,9 +30,16 @@ from labpaper.authors.guard import (
     validate_dossier,
 )
 from labpaper.authors.monitor import SweepReport
-from labpaper.curation.curation import finalize_demotion
+from labpaper.curation.curation import (
+    NON_GEO_SOURCES,
+    emit_curation_batch,
+    finalize_demotion,
+    new_curation_batch_id,
+    read_gcs_release_tables,
+)
 from labpaper.keys import normalize_orcid
 from labpaper.store.layout import utc_stamp
+from labpaper.store.schemas import CURATED_AUTHORS, PAPER_ITEMS, PAPER_SOURCES
 from labpaper.store.tables import PaperTables
 from labpaper.sync.gcs import GcsBackend
 from labpaper.sync.inbox import DeltaOp, upload_inbox_batch, write_local_batch
@@ -707,24 +714,28 @@ def load_curated_dossiers(
 
 
 def retire_curated_author(
-    tables: PaperTables,
+    tables: PaperTables | None,
     author_id: str,
     *,
     actor: str,
     note: str | None = None,
     now: str | None = None,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
 ) -> int:
     """Non-destructively retire a Tier-2 curated author without deleting downloaded files.
 
     Marks ``curated_authors.active = False``, deactivates ``paper_sources`` rows owned by
-    ``author_id``, delegates priority refresh and open ``lost`` item closure to
-    :func:`labpaper.curation.curation.finalize_demotion`, and appends a ``curation_audit``
-    record.
+    ``author_id``, closes open ``lost`` items on papers with no remaining active non-GEO
+    source (via :func:`labpaper.curation.curation.finalize_demotion` locally, or matching
+    ``DeltaOp`` rows in metadata-only GCS mode), and appends a ``curation_audit`` record.
 
     Parameters
     ----------
-    tables : PaperTables
-        Loaded mutable store tables.
+    tables : PaperTables or None
+        Loaded mutable store tables updated in place, or ``None`` for metadata-only GCS mode.
     author_id : str
         Tier-2 ``curated_authors.author_id`` to retire.
     actor : str
@@ -733,6 +744,15 @@ def retire_curated_author(
         Optional retirement note stored on closed items and the audit record.
     now : str, optional
         Optional ISO-8601 UTC timestamp override.
+    inbox_root : pathlib.Path, optional
+        Optional root directory for emitting an inbox batch.
+    gcs_backend : GcsBackend, optional
+        Optional GCS backend for reading snapshot state (when ``tables`` is ``None``) and
+        uploading the retirement inbox batch.
+    site : str
+        Producer site identifier for emitted inbox batches (default ``"lims"``).
+    batch_id : str, optional
+        Explicit inbox batch ID; auto-generated when an inbox target is set and omitted.
 
     Returns
     -------
@@ -743,45 +763,129 @@ def retire_curated_author(
     ------
     KeyError
         If ``author_id`` is not found in ``curated_authors``.
+    ValueError
+        If ``tables`` is ``None`` and ``gcs_backend`` is not provided.
     """
-    if author_id not in tables.curated_authors:
-        raise KeyError(f"curated author {author_id!r} does not exist")
     ts = now or utc_stamp()
-    existing = dict(tables.curated_authors[author_id])
-    tables.put_curated_author(
-        {
+    emit_batch = inbox_root is not None or gcs_backend is not None
+    resolved_batch_id = batch_id or (new_curation_batch_id("retire") if emit_batch else None)
+    reason_note = (
+        f"author retired ({author_id}): {note}" if note else f"author retired ({author_id})"
+    )
+
+    deactivated_sources: list[dict[str, Any]] = []
+    closed_item_rows: list[dict[str, Any]] = []
+    affected_papers: set[str] = set()
+    closed_lost = 0
+
+    if tables is not None:
+        if author_id not in tables.curated_authors:
+            raise KeyError(f"curated author {author_id!r} does not exist")
+        existing = dict(tables.curated_authors[author_id])
+        updated_author: dict[str, Any] = {
             **existing,
             "active": False,
             "notes": note if note is not None else existing.get("notes"),
             "updated_at": ts,
         }
-    )
+        tables.put_curated_author(updated_author)
 
-    affected_papers: set[str] = set()
-    for src in list(tables.sources):
-        if (
-            src["source_type"] == "tier2_author"
-            and src["source_id"] == author_id
-            and src.get("active") is not False
-        ):
-            tables.put_source({**src, "active": False, "note": note or src.get("note")})
-            affected_papers.add(str(src["paper"]))
+        for src in list(tables.sources):
+            if (
+                src["source_type"] == "tier2_author"
+                and src["source_id"] == author_id
+                and src.get("active") is not False
+            ):
+                updated_src = {**src, "active": False, "note": note or src.get("note")}
+                tables.put_source(updated_src)
+                deactivated_sources.append(updated_src)
+                affected_papers.add(str(src["paper"]))
 
-    closed_lost = 0
-    reason_note = (
-        f"author retired ({author_id}): {note}" if note else f"author retired ({author_id})"
-    )
-    for pkey in sorted(affected_papers):
-        _, closed = finalize_demotion(tables, pkey, reason=reason_note)
-        closed_lost += closed
+        for pkey in sorted(affected_papers):
+            lost_before = {
+                str(i["item_id"]) for i in tables.items_for(pkey) if i.get("state") == "lost"
+            }
+            still_priority, closed = finalize_demotion(tables, pkey, reason=reason_note)
+            closed_lost += closed
+            if not still_priority and closed:
+                for item in tables.items_for(pkey):
+                    if str(item["item_id"]) in lost_before:
+                        closed_item_rows.append(dict(item))
 
-    tables.append_audit(
-        {
+        tables.append_audit(
+            {
+                "timestamp": ts,
+                "actor": actor,
+                "role": "human",
+                "site": "local",
+                "batch_id": None,
+                "target_table": "curated_authors",
+                "target_key": author_id,
+                "action": "retire_author",
+                "detail_json": json.dumps(
+                    {
+                        "affected_papers": len(affected_papers),
+                        "closed_lost_items": closed_lost,
+                        "note": note,
+                    },
+                    sort_keys=True,
+                ),
+            }
+        )
+    else:
+        if gcs_backend is None:
+            raise ValueError("retire_curated_author requires tables or gcs_backend")
+        _, gcs_tables = read_gcs_release_tables(
+            gcs_backend,
+            (CURATED_AUTHORS, PAPER_SOURCES, PAPER_ITEMS),
+        )
+        authors_by_id = {str(r["author_id"]): dict(r) for r in gcs_tables[CURATED_AUTHORS.name]}
+        if author_id not in authors_by_id:
+            raise KeyError(f"curated author {author_id!r} does not exist")
+        existing = authors_by_id[author_id]
+        updated_author = {
+            **existing,
+            "active": False,
+            "notes": note if note is not None else existing.get("notes"),
+            "updated_at": ts,
+        }
+
+        sources_by_paper: dict[str, list[dict[str, Any]]] = {}
+        for src in gcs_tables[PAPER_SOURCES.name]:
+            pkey = str(src["paper"])
+            if (
+                src["source_type"] == "tier2_author"
+                and src["source_id"] == author_id
+                and src.get("active") is not False
+            ):
+                updated_src = {**src, "active": False, "note": note or src.get("note")}
+                deactivated_sources.append(updated_src)
+                affected_papers.add(pkey)
+                sources_by_paper.setdefault(pkey, []).append(updated_src)
+            else:
+                sources_by_paper.setdefault(pkey, []).append(dict(src))
+
+        demoted_papers = {
+            pkey
+            for pkey in affected_papers
+            if not any(
+                s["source_type"] in NON_GEO_SOURCES and s.get("active") is not False
+                for s in sources_by_paper.get(pkey, ())
+            )
+        }
+        for item in gcs_tables[PAPER_ITEMS.name]:
+            if str(item["paper"]) in demoted_papers and item.get("state") == "lost":
+                closed_item_rows.append({**item, "state": "superseded", "note": reason_note})
+                closed_lost += 1
+
+    if emit_batch:
+        assert resolved_batch_id is not None
+        audit_row: dict[str, Any] = {
             "timestamp": ts,
             "actor": actor,
             "role": "human",
-            "site": "local",
-            "batch_id": None,
+            "site": site,
+            "batch_id": resolved_batch_id,
             "target_table": "curated_authors",
             "target_key": author_id,
             "action": "retire_author",
@@ -794,5 +898,54 @@ def retire_curated_author(
                 sort_keys=True,
             ),
         }
-    )
+        ops: list[DeltaOp] = [
+            DeltaOp(
+                op="upsert",
+                table="curated_authors",
+                role="human",
+                ts=ts,
+                actor=actor,
+                row=updated_author,
+            ),
+            *[
+                DeltaOp(
+                    op="upsert",
+                    table="paper_sources",
+                    role="human",
+                    ts=ts,
+                    actor=actor,
+                    row=src_row,
+                )
+                for src_row in deactivated_sources
+            ],
+            *[
+                DeltaOp(
+                    op="upsert",
+                    table="paper_items",
+                    role="human",
+                    ts=ts,
+                    actor=actor,
+                    row=item_row,
+                )
+                for item_row in closed_item_rows
+            ],
+            DeltaOp(
+                op="append",
+                table="curation_audit",
+                role="human",
+                ts=ts,
+                actor=actor,
+                row=audit_row,
+            ),
+        ]
+        emit_curation_batch(
+            ops,
+            inbox_root=inbox_root,
+            gcs_backend=gcs_backend,
+            site=site,
+            batch_id=resolved_batch_id,
+            role="human",
+            created_at=ts,
+        )
+
     return closed_lost
