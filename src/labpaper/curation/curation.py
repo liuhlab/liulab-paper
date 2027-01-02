@@ -5,21 +5,114 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Collection, Iterable
+import os
+import tempfile
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from labpaper.keys import is_local_key, new_local_key, paper_key
-from labpaper.store.layout import utc_stamp
+from labpaper.store.layout import RELEASES, utc_stamp
 from labpaper.store.release import (
     NON_GEO_SOURCES,
+    build_doi_index,
     is_priority_paper,
+    read_gcs_head,
+    resolve_paper_key,
     sync_priority_flags,
 )
-from labpaper.store.schemas import SOURCE_TYPES
+from labpaper.store.schemas import (
+    SOURCE_TYPES,
+    TableSpec,
+    read_table,
+)
 from labpaper.store.tables import PaperTables
+from labpaper.sync.gcs import GcsBackend
+from labpaper.sync.inbox import DeltaOp, upload_inbox_batch, write_local_batch
 
 #: Canonical ``note_id`` used in ``curation_notes`` for a paper's promotion flag.
 PROMOTION_NOTE_ID = "priority_promoted"
+
+
+def new_curation_batch_id(prefix: str = "curate") -> str:
+    """Generate a unique UTC timestamped inbox batch identifier."""
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+    return f"{prefix}-{stamp}-{os.urandom(3).hex()}"
+
+
+def read_gcs_release_tables(
+    backend: GcsBackend,
+    specs: Sequence[TableSpec],
+) -> tuple[str | None, dict[str, list[dict[str, Any]]]]:
+    """Read a subset of Parquet tables from the active GCS release snapshot.
+
+    Returns ``(None, {spec.name: []})`` when the bucket has no ``current/head.json`` yet.
+    """
+    rows_by_name: dict[str, list[dict[str, Any]]] = {spec.name: [] for spec in specs}
+    head, _ = read_gcs_head(backend)
+    if head is None:
+        return None, rows_by_name
+    with tempfile.TemporaryDirectory(prefix="labpaper-gcs-read-") as tmp:
+        tmp_dir = Path(tmp)
+        for spec in specs:
+            obj_name = f"{RELEASES}/{head.release_id}/{spec.name}.parquet"
+            local_path = spec.path(tmp_dir)
+            try:
+                backend.download_file(obj_name, local_path)
+            except FileNotFoundError:
+                continue
+            rows_by_name[spec.name] = read_table(tmp_dir, spec)
+    return head.release_id, rows_by_name
+
+
+def resolve_key_in_rows(paper: str, paper_rows: Iterable[dict[str, Any]]) -> tuple[str, bool]:
+    """Resolve ``paper`` against ``papers`` rows, returning ``(canonical_key, exists)``."""
+    rows = list(paper_rows)
+    known = {str(row["paper"]) for row in rows}
+    resolved = resolve_paper_key(paper, known, build_doi_index(rows))
+    if resolved is not None:
+        return resolved, True
+    return paper_key(paper), False
+
+
+def emit_curation_batch(
+    ops: Sequence[DeltaOp],
+    *,
+    inbox_root: Path | None = None,
+    gcs_backend: GcsBackend | None = None,
+    site: str = "lims",
+    batch_id: str | None = None,
+    role: str = "human",
+    created_at: str | None = None,
+    prefix: str = "curate",
+) -> tuple[str | None, Path | None]:
+    """Write and/or upload a metadata-only curation inbox batch if any target is set."""
+    if inbox_root is None and gcs_backend is None:
+        return None, None
+    resolved_id = batch_id or new_curation_batch_id(prefix=prefix)
+    ts = created_at or utc_stamp()
+    batch_dir: Path | None = None
+    if inbox_root is not None:
+        root_path = Path(inbox_root)
+        inbox_base = root_path if root_path.name == "inbox" else root_path / "inbox"
+        batch_dir = write_local_batch(
+            inbox_base / site / resolved_id,
+            site,
+            resolved_id,
+            ops,
+            role=role,
+            created_at=ts,
+        )
+    if gcs_backend is not None:
+        upload_inbox_batch(
+            gcs_backend,
+            site,
+            resolved_id,
+            ops,
+            role=role,
+            created_at=ts,
+        )
+    return resolved_id, batch_dir
 
 
 def _resolve_existing_or_canonical(tables: PaperTables, paper: str) -> str:
@@ -301,10 +394,11 @@ def tag_paper(
     collection_or_tag: str,
     *,
     kind: str = "collection",
+    remove: bool = False,
     actor: str = "curator",
     now: str | None = None,
 ) -> dict[str, Any]:
-    """Attach a named ``collection`` or ``tag`` curation record to an existing paper.
+    """Attach or remove a named ``collection`` or ``tag`` curation record on an existing paper.
 
     Raises
     ------
@@ -331,7 +425,7 @@ def tag_paper(
             "value": label,
             "author": actor,
             "updated_at": ts,
-            "deleted": False,
+            "deleted": bool(remove),
         }
     )
     tables.append_audit(
@@ -343,7 +437,7 @@ def tag_paper(
             "batch_id": None,
             "target_table": "curation_notes",
             "target_key": f"{key}/{note_id}",
-            "action": f"add_{kind}",
+            "action": f"{'remove' if remove else 'add'}_{kind}",
             "detail_json": json.dumps({"value": label}, sort_keys=True),
         }
     )

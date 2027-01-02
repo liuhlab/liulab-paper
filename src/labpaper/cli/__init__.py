@@ -5,7 +5,12 @@ from __future__ import annotations
 import typer
 
 from labpaper import __version__ as _package_version
-from labpaper.cli.authors import approve_author_cmd, authors_app, propose_author_cmd
+from labpaper.cli.authors import (
+    approve_author_cmd,
+    authors_app,
+    propose_author_cmd,
+    retire_author_cmd,
+)
 from labpaper.cli.common import (
     GcsBackendFactory,
     GcsBucketOpt,
@@ -22,6 +27,7 @@ from labpaper.cli.common import (
     read_keys,
     use_cli_factories,
 )
+from labpaper.cli.curate import curate_app
 from labpaper.cli.read import subset
 from labpaper.cli.sync import (
     apply_cmd,
@@ -52,6 +58,7 @@ def version() -> None:
 
 
 app.add_typer(authors_app, name="authors")
+app.add_typer(curate_app, name="curate")
 app.command("subset")(subset)
 app.command("status")(status)
 app.command("compact")(compact)
@@ -75,6 +82,7 @@ __all__ = [
     "approve_author_cmd",
     "authors_app",
     "compact",
+    "curate_app",
     "ingest_upload_cmd",
     "main",
     "make_gcs_backend",
@@ -86,6 +94,7 @@ __all__ = [
     "pull_delta",
     "push_batch",
     "read_keys",
+    "retire_author_cmd",
     "status",
     "subset",
     "use_cli_factories",
