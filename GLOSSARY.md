@@ -121,3 +121,18 @@ operator explicitly approves the larger count.
 An append-only crash-recovery log recording newly downloaded files and fetch attempts during
 a long-running pass before the release tables commit. On startup after an interruption, the
 store replays valid journal entries and folds them into the next atomic save.
+
+### Acquisition ladder
+
+The ordered sequence of retrieval routes used to obtain a paper's full text, preferring free
+open archives before paid quotas or manual fallback. Automated tiers run from PubMed Central
+open-access S3, to OpenAlex, to direct host links, to manual retrieval, while holding paid
+and manual tiers during a 365-day publication embargo window so free routes try first.
+
+### Split-plane sync
+
+The three-phase synchronization workflow for high-performance computing clusters whose
+compute nodes have no internet access. A login node pulls immutable release tables and only
+the missing paper files into shared staging, an offline compute node verifies checksums and
+activates the release locally, and a login node uploads compute-produced inbox batches back
+to cloud storage.
