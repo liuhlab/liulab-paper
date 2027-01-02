@@ -45,7 +45,7 @@ if TYPE_CHECKING:
         safe_name,
         stored_name,
     )
-    from labpaper.links import AccessionLinkFeed, FakeLinkFeed, LinkFeed
+    from labpaper.links import AccessionLinkFeed, FakeLinkFeed, FileLinkFeed, LinkFeed
     from labpaper.read.reader import (
         AuthorEntry,
         Paper,
@@ -90,6 +90,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "CompactionResult": ("labpaper.sync.compactor", "CompactionResult"),
     "DeleteGuardError": ("labpaper.errors", "DeleteGuardError"),
     "FakeLinkFeed": ("labpaper.links", "FakeLinkFeed"),
+    "FileLinkFeed": ("labpaper.links", "FileLinkFeed"),
     "GcsBackend": ("labpaper.sync.gcs", "GcsBackend"),
     "GcsError": ("labpaper.errors", "GcsError"),
     "GcsObject": ("labpaper.sync.gcs", "GcsObject"),
@@ -172,6 +173,7 @@ __all__ = [
     "CompactionResult",
     "DeleteGuardError",
     "FakeLinkFeed",
+    "FileLinkFeed",
     "GcsBackend",
     "GcsError",
     "GcsObject",
