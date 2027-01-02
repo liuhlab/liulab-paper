@@ -47,6 +47,14 @@ if TYPE_CHECKING:
         stored_name,
     )
     from labpaper.links import AccessionLinkFeed, FakeLinkFeed, FileLinkFeed, LinkFeed
+    from labpaper.read.export import (
+        CITATION_FORMATS,
+        export_bibtex,
+        export_citations,
+        export_csl_json,
+        export_ris,
+        to_csl_json,
+    )
     from labpaper.read.reader import (
         AuthorEntry,
         Paper,
@@ -88,6 +96,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AccessionLinkFeed": ("labpaper.links", "AccessionLinkFeed"),
     "AuthorDossier": ("labpaper.authors.guard", "AuthorDossier"),
     "AuthorEntry": ("labpaper.read.reader", "AuthorEntry"),
+    "CITATION_FORMATS": ("labpaper.read.export", "CITATION_FORMATS"),
     "CompactionResult": ("labpaper.sync.compactor", "CompactionResult"),
     "DeleteGuardError": ("labpaper.errors", "DeleteGuardError"),
     "FakeLinkFeed": ("labpaper.links", "FakeLinkFeed"),
@@ -139,6 +148,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "curate_star": ("labpaper.curation.curation", "curate_star"),
     "current_head": ("labpaper.store.release", "current_head"),
     "current_release_id": ("labpaper.store.release", "current_release_id"),
+    "export_bibtex": ("labpaper.read.export", "export_bibtex"),
+    "export_citations": ("labpaper.read.export", "export_citations"),
+    "export_csl_json": ("labpaper.read.export", "export_csl_json"),
+    "export_ris": ("labpaper.read.export", "export_ris"),
     "export_subset": ("labpaper.read.subset", "export_subset"),
     "extract_sections": ("labpaper.read.text", "extract_sections"),
     "filtered_read": ("labpaper.store.release", "filtered_read"),
@@ -166,11 +179,13 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "star_paper": ("labpaper.curation.curation", "star_paper"),
     "store_lock": ("labpaper.store.lock", "store_lock"),
     "stored_name": ("labpaper.keys", "stored_name"),
+    "to_csl_json": ("labpaper.read.export", "to_csl_json"),
     "verify_asset": ("labpaper.curation.verify", "verify_asset"),
     "write_status": ("labpaper.sync.status", "write_status"),
 }
 
 __all__ = [
+    "CITATION_FORMATS",
     "STAR_NOTE_ID",
     "AccessionLinkFeed",
     "AuthorDossier",
@@ -226,6 +241,10 @@ __all__ = [
     "curate_star",
     "current_head",
     "current_release_id",
+    "export_bibtex",
+    "export_citations",
+    "export_csl_json",
+    "export_ris",
     "export_subset",
     "extract_sections",
     "filtered_read",
@@ -253,6 +272,7 @@ __all__ = [
     "star_paper",
     "store_lock",
     "stored_name",
+    "to_csl_json",
     "verify_asset",
     "write_status",
 ]
