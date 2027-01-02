@@ -714,11 +714,11 @@ def test_daily_batched_polling_adds_priority_works_records_reviews_without_clobb
         )
 
     transport = FakeTransport(handler)
+    oa = OpenAlexClient(transport, fast_limiter(), sleep=lambda _: None)
     res = poll_tier2_daily(
         tables,
         [yuan, ecker],
-        transport,
-        fast_limiter(),
+        oa,
         from_publication_date=dt.date(2026, 4, 1),
         today=today,
     )
@@ -907,8 +907,7 @@ def test_weekly_sweep_detects_merges_404s_splinters_and_reclamation() -> None:
 
     report = weekly_author_sweep(
         [greenberg],
-        FakeTransport(handler),
-        fast_limiter(),
+        OpenAlexClient(FakeTransport(handler), fast_limiter(), sleep=lambda _: None),
         from_publication_date=dt.date(2026, 1, 1),
     )
 
@@ -1191,7 +1190,8 @@ def test_retire_curated_author_is_non_destructive_and_preserves_downloaded_files
 def test_authors_cli_approve_author_roundtrip(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
-    from labpaper.authors import authors_app, dump_dossier
+    from labpaper._authors_cli import authors_app
+    from labpaper.authors import dump_dossier
 
     root = init_store(tmp_path / "store")
     dossier_file = tmp_path / "yuan.yaml"
@@ -1283,7 +1283,10 @@ curation:
             )
         return json_response({"results": []})
 
-    report = weekly_author_sweep([dossier], FakeTransport(handler), fast_limiter())
+    report = weekly_author_sweep(
+        [dossier],
+        OpenAlexClient(FakeTransport(handler), fast_limiter(), sleep=lambda _: None),
+    )
     assert len(report.merged_ids) == 1
     assert report.merged_ids[0].old_openalex_id == "A5035293995"
     assert report.merged_ids[0].new_openalex_id == "A5099990001"
