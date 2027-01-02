@@ -9,8 +9,7 @@ import struct
 import subprocess
 import sys
 import zipfile
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,65 +17,10 @@ import pymupdf
 import pytest
 from PIL import Image
 
+from _fake_http import FakeResponse, FakeTransport
 from labpaper.errors import UploadRejectedError
 from labpaper.paths import init_store
 from labpaper.tables import PaperTables
-
-
-class _FakeResponse:
-    """In-memory HTTP response implementing ``labpaper._http.Response``."""
-
-    def __init__(
-        self,
-        body: bytes | str = b"",
-        *,
-        status: int = 200,
-        headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self.status = status
-        self._body = body.encode() if isinstance(body, str) else body
-        self._headers = {k.lower(): v for k, v in (headers or {}).items()}
-        self._pos = 0
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        return self._headers.get(name.lower(), default)
-
-    def read(self, amt: int | None = None) -> bytes:
-        if amt is None:
-            chunk = self._body[self._pos :]
-            self._pos = len(self._body)
-            return chunk
-        chunk = self._body[self._pos : self._pos + amt]
-        self._pos += len(chunk)
-        return chunk
-
-
-class _FakeTransport:
-    """Programmable in-memory ``labpaper._http.Transport`` recording calls."""
-
-    def __init__(self, handler: Any) -> None:
-        self._handler = handler
-        self.calls: list[dict[str, Any]] = []
-
-    @contextmanager
-    def open(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-        timeout: float = 30.0,
-    ) -> Iterator[_FakeResponse]:
-        call = {
-            "method": method,
-            "url": url,
-            "body": body,
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        yield self._handler(method, url, body, call["headers"])
 
 
 def _make_image_bytes(
@@ -308,11 +252,11 @@ def test_tail_range_zip_inspect_parses_central_directory_without_full_download()
 
     def handler(
         method: str, url: str, _body: bytes | None, headers: Mapping[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         if "no-range" in url:
-            return _FakeResponse(b"", status=200, headers={"Content-Length": str(virtual_size)})
+            return FakeResponse(b"", status=200, headers={"Content-Length": str(virtual_size)})
         if method == "HEAD":
-            return _FakeResponse(
+            return FakeResponse(
                 b"",
                 status=200,
                 headers={"Content-Length": str(virtual_size), "Accept-Ranges": "bytes"},
@@ -332,13 +276,13 @@ def test_tail_range_zip_inspect_parses_central_directory_without_full_download()
             out[overlap_start - start : overlap_end - start] = tail_blob[
                 overlap_start - base_offset : overlap_end - base_offset
             ]
-        return _FakeResponse(
+        return FakeResponse(
             bytes(out),
             status=206,
             headers={"Content-Range": f"bytes {start}-{end}/{virtual_size}"},
         )
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     members = tail_range_zip_inspect("https://repo.example/huge_bundle.zip", transport)
     assert members is not None
     assert [m.name for m in members] == ["suppl/Table_S1.csv", "suppl/Table_S2.tsv"]
@@ -551,22 +495,22 @@ def test_plos_route_uses_range_probe_never_head_and_fetches_original_tiff(
 
     def handler(
         method: str, url: str, _body: bytes | None, headers: Mapping[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         if method == "HEAD":
-            return _FakeResponse(b"Forbidden", status=403)
+            return FakeResponse(b"Forbidden", status=403)
         if "type=manuscript" in url:
-            return _FakeResponse(plos_jats, status=200, headers={"Content-Type": "application/xml"})
+            return FakeResponse(plos_jats, status=200, headers={"Content-Type": "application/xml"})
         if "size=original" in url:
             if headers.get("Range") == "bytes=0-1023":
-                return _FakeResponse(
+                return FakeResponse(
                     orig_tiff[:1024],
                     status=206,
                     headers={"Content-Range": f"bytes 0-1023/{len(orig_tiff)}"},
                 )
-            return _FakeResponse(orig_tiff, status=200, headers={"Content-Type": "image/tiff"})
+            return FakeResponse(orig_tiff, status=200, headers={"Content-Type": "image/tiff"})
         if "type=supplementary" in url:
             if headers.get("Range") == "bytes=0-1023":
-                return _FakeResponse(
+                return FakeResponse(
                     supp_csv[:1024],
                     status=206,
                     headers={
@@ -574,14 +518,14 @@ def test_plos_route_uses_range_probe_never_head_and_fetches_original_tiff(
                         "Content-Disposition": 'attachment; filename="S1_Table.csv"',
                     },
                 )
-            return _FakeResponse(
+            return FakeResponse(
                 supp_csv,
                 status=200,
                 headers={"Content-Disposition": 'attachment; filename="S1_Table.csv"'},
             )
-        return _FakeResponse(b"not found", status=404)
+        return FakeResponse(b"not found", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, sleep=lambda _: None)
     result = fetch_plos_assets(tables, doi, doi, "plosbiology", transport, limiter, today)
 
@@ -665,20 +609,18 @@ def test_elife_route_upgrades_degraded_s3_jpeg_and_fetches_cdn_supplement(
 
     def handler(
         method: str, url: str, _body: bytes | None, _headers: Mapping[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         if url == "https://api.elifesciences.org/articles/90001":
-            return _FakeResponse(json.dumps(elife_json), status=200)
+            return FakeResponse(json.dumps(elife_json), status=200)
         if url.endswith("/full/full/0/default.jpg"):
-            return _FakeResponse(hi_jpg, status=200, headers={"Content-Type": "image/jpeg"})
+            return FakeResponse(hi_jpg, status=200, headers={"Content-Type": "image/jpeg"})
         if url.endswith("elife-90001-supp1.csv"):
             if method == "HEAD":
-                return _FakeResponse(
-                    b"", status=200, headers={"Content-Length": str(len(supp_csv))}
-                )
-            return _FakeResponse(supp_csv, status=200, headers={"Content-Type": "text/csv"})
-        return _FakeResponse(b"", status=404)
+                return FakeResponse(b"", status=200, headers={"Content-Length": str(len(supp_csv))})
+            return FakeResponse(supp_csv, status=200, headers={"Content-Type": "text/csv"})
+        return FakeResponse(b"", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, sleep=lambda _: None)
     result = fetch_elife_assets(tables, key, "90001", transport, limiter, today)
 
@@ -712,24 +654,24 @@ def test_biorxiv_pmc_first_routing_and_429_html_bot_block_rejection(tmp_path: Pa
 
     def handler(
         _method: str, url: str, _body: bytes | None, _headers: Mapping[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         if "europepmc" in url and "search" in url:
             if doi_pmc in url or "632001" in url:
-                return _FakeResponse(
+                return FakeResponse(
                     json.dumps({"resultList": {"result": [{"pmcid": "PMC1100001"}]}}), status=200
                 )
-            return _FakeResponse(json.dumps({"resultList": {"result": []}}), status=200)
+            return FakeResponse(json.dumps({"resultList": {"result": []}}), status=200)
         if "europepmc" in url and "PMC1100001/fullTextXML" in url:
-            return _FakeResponse(epmc_jats, status=200, headers={"Content-Type": "application/xml"})
+            return FakeResponse(epmc_jats, status=200, headers={"Content-Type": "application/xml"})
         if "api.biorxiv.org/details/biorxiv/" in url:
-            return _FakeResponse(
+            return FakeResponse(
                 json.dumps({"collection": [{"doi": doi_blocked, "version": "1"}]}), status=200
             )
         if "biorxiv.org/content/" in url:
-            return _FakeResponse(bot_html, status=429, headers={"Content-Type": "text/html"})
-        return _FakeResponse(b"", status=404)
+            return FakeResponse(bot_html, status=429, headers={"Content-Type": "text/html"})
+        return FakeResponse(b"", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, sleep=lambda _: None)
 
     # 1. PMC/EuropePMC-first routing succeeds without touching biorxiv.org at all.
@@ -808,7 +750,7 @@ def test_datacite_is_supplement_to_allowlist_excludes_pdb() -> None:
             },
         ]
     }
-    transport = _FakeTransport(lambda *_: _FakeResponse(json.dumps(payload), status=200))
+    transport = FakeTransport(lambda *_: FakeResponse(json.dumps(payload), status=200))
     limiter = RateLimiter(1000.0, sleep=lambda _: None)
 
     hits = discover_datacite_supplements(doi, transport, limiter)
@@ -868,14 +810,14 @@ def test_repository_fetcher_100mb_cap_and_tail_range_zip_deferred(tmp_path: Path
 
     def handler(
         method: str, url: str, _body: bytes | None, headers: Mapping[str, str]
-    ) -> _FakeResponse:
+    ) -> FakeResponse:
         if url == "https://zenodo.org/api/records/999999":
-            return _FakeResponse(json.dumps(zenodo_meta), status=200)
+            return FakeResponse(json.dumps(zenodo_meta), status=200)
         if url.endswith("Table_S1.csv/content"):
-            return _FakeResponse(small_csv, status=200)
+            return FakeResponse(small_csv, status=200)
         if url.endswith("Huge_Bundle.zip/content"):
             if method == "HEAD":
-                return _FakeResponse(
+                return FakeResponse(
                     b"",
                     status=200,
                     headers={"Content-Length": str(virtual_size), "Accept-Ranges": "bytes"},
@@ -892,12 +834,12 @@ def test_repository_fetcher_100mb_cap_and_tail_range_zip_deferred(tmp_path: Path
                 out[overlap_start - start : overlap_end - start] = tail_blob[
                     overlap_start - base_offset : overlap_end - base_offset
                 ]
-            return _FakeResponse(bytes(out), status=206)
+            return FakeResponse(bytes(out), status=206)
         if url == "https://api.figshare.com/v2/articles/123456":
-            return _FakeResponse(json.dumps(figshare_meta), status=200)
-        return _FakeResponse(b"", status=404)
+            return FakeResponse(json.dumps(figshare_meta), status=200)
+        return FakeResponse(b"", status=404)
 
-    transport = _FakeTransport(handler)
+    transport = FakeTransport(handler)
     limiter = RateLimiter(1000.0, sleep=lambda _: None)
 
     # Priority paper: downloads Table_S1.csv (<100 MB) and tail-inspects Huge_Bundle.zip (>100 MB).
