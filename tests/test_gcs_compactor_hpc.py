@@ -1275,18 +1275,25 @@ def test_gcs_backend_passes_project_to_storage_client_and_cli_exposes_project(
     blob_ops: list[tuple[str, str, dict[str, Any]]] = []
 
     class _FakeBlob:
-        def __init__(self, name: str) -> None:
+        def __init__(self, name: str, *, chunk_size: int | None = None) -> None:
             self.name = name
+            self.chunk_size = chunk_size
             self.generation = 7
             self.size = 4
             self.md5_hash = None
 
-        def download_to_filename(self, filename: str) -> None:
-            blob_ops.append(("download_to_filename", self.name, {"filename": filename}))
+        def download_to_filename(self, filename: str, **kwargs: Any) -> None:
+            blob_ops.append(("download_to_filename", self.name, {"filename": filename, **kwargs}))
             Path(filename).write_bytes(b"data")
 
         def upload_from_filename(self, filename: str, **kwargs: Any) -> None:
-            blob_ops.append(("upload_from_filename", self.name, {"filename": filename, **kwargs}))
+            blob_ops.append(
+                (
+                    "upload_from_filename",
+                    self.name,
+                    {"filename": filename, "chunk_size": self.chunk_size, **kwargs},
+                )
+            )
 
     class _FakeBucket:
         def __init__(self, name: str) -> None:
@@ -1295,8 +1302,8 @@ def test_gcs_backend_passes_project_to_storage_client_and_cli_exposes_project(
         def get_blob(self, name: str) -> _FakeBlob:
             return _FakeBlob(name)
 
-        def blob(self, name: str) -> _FakeBlob:
-            return _FakeBlob(name)
+        def blob(self, name: str, *, chunk_size: int | None = None) -> _FakeBlob:
+            return _FakeBlob(name, chunk_size=chunk_size)
 
     class _FakeClient:
         def __init__(self, **kwargs: Any) -> None:
@@ -1350,6 +1357,9 @@ def test_gcs_backend_passes_project_to_storage_client_and_cli_exposes_project(
         == 7
     )
     assert [op[0] for op in blob_ops] == ["download_to_filename", "upload_from_filename"]
+    assert blob_ops[0][2]["timeout"] == 300.0
+    assert blob_ops[1][2]["chunk_size"] == 8 * 1024 * 1024
+    assert blob_ops[1][2]["timeout"] == 300.0
 
     # All GCS-capable CLI commands expose --project.
     runner = CliRunner()

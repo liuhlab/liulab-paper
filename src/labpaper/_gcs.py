@@ -20,6 +20,12 @@ ALLOWED_RCLONE_VERBS: frozenset[str] = frozenset({"copy", "copyto", "delete", "l
 #: Maximum GCS V4 signed URL lifetime in seconds (7 days).
 MAX_SIGNED_URL_SECONDS = 7 * 86_400
 
+#: Default resumable upload chunk size (8 MiB, multiple of 256 KiB required by GCS).
+UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
+
+#: Default per-request socket timeout in seconds for streaming GCS file transfers.
+TRANSFER_TIMEOUT = 300.0
+
 
 class GcsError(LabPaperError):
     """Base error for GCS control-plane and ``rclone`` data-plane failures."""
@@ -130,6 +136,10 @@ class GoogleCloudStorageBackend:
         GCP project ID forwarded to ``google.cloud.storage.Client``. Defaults to
         ``GOOGLE_CLOUD_PROJECT`` when set, or ``None`` so ADC without a default project
         can still access buckets by name.
+    chunk_size : int, optional
+        Resumable upload chunk size in bytes (defaults to 8 MiB).
+    transfer_timeout : float
+        Per-request socket timeout in seconds for streaming uploads/downloads.
     client : Any, optional
         Pre-constructed ``google.cloud.storage.Client`` (primarily for injection).
     """
@@ -141,6 +151,8 @@ class GoogleCloudStorageBackend:
         prefix: str = "",
         credentials_path: Path | str | None = None,
         project: str | None = None,
+        chunk_size: int | None = UPLOAD_CHUNK_SIZE,
+        transfer_timeout: float = TRANSFER_TIMEOUT,
         client: Any | None = None,
     ) -> None:
         if not bucket_name or "/" in bucket_name:
@@ -152,6 +164,8 @@ class GoogleCloudStorageBackend:
         self._project = (
             project if project is not None else (os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
         )
+        self._chunk_size = chunk_size
+        self._transfer_timeout = transfer_timeout
         self._client = client
 
     def _full_name(self, name: str) -> str:
@@ -234,7 +248,7 @@ class GoogleCloudStorageBackend:
         blob = self._get_bucket().blob(self._full_name(name))
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
-            blob.download_to_filename(str(dest))
+            blob.download_to_filename(str(dest), timeout=self._transfer_timeout)
         except gexc.NotFound as exc:
             dest.unlink(missing_ok=True)
             raise FileNotFoundError(f"object {name!r} not found in bucket") from exc
@@ -251,12 +265,15 @@ class GoogleCloudStorageBackend:
         content_type: str = "application/octet-stream",
         if_generation_match: int | None = None,
     ) -> int:
-        """Stream ``src`` from disk to ``name`` without buffering the full file in RAM."""
+        """Stream ``src`` from disk to ``name`` using resumable chunked uploads."""
         from google.api_core import exceptions as gexc
 
-        blob = self._get_bucket().blob(self._full_name(name))
+        blob = self._get_bucket().blob(self._full_name(name), chunk_size=self._chunk_size)
         try:
-            kwargs: dict[str, Any] = {"content_type": content_type}
+            kwargs: dict[str, Any] = {
+                "content_type": content_type,
+                "timeout": self._transfer_timeout,
+            }
             if if_generation_match is not None:
                 kwargs["if_generation_match"] = if_generation_match
             blob.upload_from_filename(str(src), **kwargs)
